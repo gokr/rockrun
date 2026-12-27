@@ -6,7 +6,6 @@ Writes 64x64 RGBA PNGs to a target directory (the creature sprites are
   boulders with shading, speckles and highlight, in three sizes.
 - diamond.png: faceted teal crystal with glow and specular lines.
 - dirt.png: organic 16px-style sand block with speckle noise.
-- steel.png: riveted steel wall plate.
 - firefly.png, butterfly.png: 4-frame wing-flap animation strips.
 Deterministic (seeded) so regeneration is reproducible.
 """
@@ -202,6 +201,37 @@ def make_steel():
     for y in range(12, size - 10, 6):
         d.line([(12, y), (size - 12, y)], fill=(140, 156, 176, 255), width=1)
     img.save(os.path.join(OUT_DIR, "steel.png"))
+    return img
+
+
+def make_amoeba(seed):
+    """Amoeba slime: translucent green blob with bubbles and a wet
+    highlight, full bleed so adjoining cells merge into one growth."""
+    r = random.Random(seed)
+    size = SIZE
+    base = radial_shade(size, (58, 158, 66), strength=0.5,
+                        center=(0.42, 0.36))
+    noise = Image.effect_noise((size, size), 22).convert("RGB")
+    base = Image.blend(base, noise, 0.12)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    mask = Image.new("L", (size, size), 0)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle([1, 1, size - 2, size - 2], radius=10, fill=255)
+    img.paste(base, (0, 0), mask)
+    # bubbles of varying size
+    for _ in range(9):
+        x = r.uniform(9, size - 9)
+        y = r.uniform(9, size - 9)
+        rr = r.uniform(2.0, 5.5)
+        d.ellipse([x - rr, y - rr, x + rr, y + rr],
+                  fill=(132, 214, 118, 210), outline=(36, 104, 48, 220))
+        d.ellipse([x - rr * 0.5, y - rr * 0.55, x + rr * 0.05, y - rr * 0.05],
+                  fill=(214, 255, 208, 220))
+    # slime highlight
+    d.arc([6, 6, size - 7, size - 7], 200, 320, fill=(190, 250, 180, 200),
+          width=3)
+    img.save(os.path.join(OUT_DIR, "amoeba.png"))
     return img
 
 
@@ -490,6 +520,7 @@ if __name__ == "__main__":
     make_diamond(5)
     make_dirt(3)
     make_steel()
+    make_amoeba(9)
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
     # (turns left).
     make_firefly("firefly", (90, 235, 225), (40, 190, 210), 51)

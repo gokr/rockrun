@@ -29,6 +29,7 @@ type
     cbSand ## sand block or refined grains (see sandCells)
     cbBrick ## brick wall: solid, wrecked by a creature blast
     cbSteel ## steel wall: solid and immune to blasts
+    cbAmoeba ## live amoeba cell (see amoeba.nim)
 
   CellBlock* = object
     ## What structurally occupies a cell. Sand lives in `sandCells` as
@@ -92,6 +93,10 @@ var
   ## Per-cell structural occupancy (see CellBlockKind).
   wallObjects: seq[ptr orxOBJECT]
   pendingCreatures*: seq[tuple[config: string, x, y: int]]
+  pendingAmoeba*: seq[tuple[x, y: int]]
+  ## Amoeba cells from the level that still need placing: the slime can
+  ## only spread into cells that are truly free, which is only true once
+  ## the whole level (boulders, gems, heroes) exists.
   players*: seq[Player]
   exitObject*: ptr orxOBJECT
   boulders*: seq[ptr orxOBJECT]
@@ -332,7 +337,14 @@ proc flushPendingSpawns*() =
   ## the game logic runs (and after the previous frame's deletions).
   for spawn in pendingSpawns:
     let position = cellWorld(spawn.x, spawn.y)
-    if spawn.config == "Diamond":
+    if spawn.config == "Amoeba":
+      let slime = objectCreateFromConfig("Amoeba")
+      if slime != nil:
+        discard slime.setPosition(position)
+        blocks[cellIndex(spawn.x, spawn.y)] =
+          CellBlock(kind: cbAmoeba, obj: slime)
+        wallObjects.add(slime)
+    elif spawn.config == "Diamond":
       let gem = objectCreateFromConfig("Diamond")
       if gem != nil:
         discard gem.setPosition(newVector(position.fX, position.fY, GemZ))
@@ -370,6 +382,12 @@ proc clearCell*(x, y: int) =
     # Keep the per-cell count in sync: creatures, respawn placement and
     # cellBlocked all read it as the live-grain truth.
     grainCounts[index] = 0
+
+proc markAmoebaCell*(x, y: int) =
+  ## Marks a cell as amoeba without creating the body yet (the body is
+  ## queued through queueCellSpawn and appears next frame).
+  let index = cellIndex(x, y)
+  blocks[index] = CellBlock(kind: cbAmoeba, obj: nil)
 
 proc cellHasBody(x, y: int): bool =
   ## True when a dynamic thing sits in the cell: boulder, gem, hero or
@@ -415,6 +433,38 @@ proc blastArea*(cx, cy: int; toDiamonds: bool) =
       clearCell(x, y)
       if toDiamonds and not occupied:
         queueCellSpawn(x, y, "Diamond")
+
+proc placeAmoebaCell*(x, y: int): bool =
+  ## Turns a cell into a live amoeba: an empty or sand cell only, and
+  ## never on top of a boulder, gem or hero.
+  if x <= 0 or x >= worldW - 1 or y <= 0 or y >= worldH - 1:
+    return false
+  let index = cellIndex(x, y)
+  if blocks[index].kind != cbNone:
+    return false
+  for boulder in boulders:
+    if not isDestroyed(boulder):
+      let (bx, by) = cellOf(boulder.getWorldPosition())
+      if bx == x and by == y:
+        return false
+  for gem in gems:
+    if not isDestroyed(gem):
+      let (gx, gy) = cellOf(gem.getWorldPosition())
+      if gx == x and gy == y:
+        return false
+  for hero in players:
+    if hero.obj != nil and not hero.down:
+      let (px, py) = cellOf(hero.obj.getWorldPosition())
+      if px == x and py == y:
+        return false
+  clearCell(x, y)
+  let slime = objectCreateFromConfig("Amoeba")
+  if slime == nil:
+    return false
+  discard slime.setPosition(cellWorld(x, y))
+  blocks[index] = CellBlock(kind: cbAmoeba, obj: slime)
+  wallObjects.add(slime)
+  result = true
 
 proc freeRespawnSpot(index: int): orxVECTOR =
   ## The hero's spawn cell, or the nearest free cell around it when the
@@ -662,6 +712,7 @@ proc clearWorld*() =
   sandCells.setLen(0)
   blocks.setLen(0)
   pendingCreatures.setLen(0)
+  pendingAmoeba.setLen(0)
   pendingSpawns.setLen(0)
   destroyObject(exitObject)
   exitObject = nil
@@ -697,6 +748,17 @@ proc spawnPlayers*(): bool =
       spawnY: spawnPoint.y,
       lives: gs.runLives[index],
       down: gs.runDown[index]))
+  result = true
+
+proc spawnPendingAmoeba*(): bool =
+  ## Places the amoeba cells recorded by level parsing. Called once the
+  ## whole level (incl. heroes) exists, so the occupancy checks are
+  ## meaningful.
+  for spot in pendingAmoeba:
+    if not placeAmoebaCell(spot.x, spot.y):
+      echo "Could not place amoeba at ", spot.x, ",", spot.y
+      return false
+  pendingAmoeba.setLen(0)
   result = true
 
 proc buildWorld(level: LevelDef): bool =
@@ -769,6 +831,8 @@ proc buildWorld(level: LevelDef): bool =
       of 'f', 'b':
         pendingCreatures.add((config: (if symbol == 'f': "Firefly"
                                        else: "Butterfly"), x: x, y: y))
+      of 'a':
+        pendingAmoeba.add((x: x, y: y))
       of '@', '2', '3', '4':
         playerSpawns.add((x: x, y: y))
         inc playerCount
@@ -787,6 +851,8 @@ proc buildWorld(level: LevelDef): bool =
     return false
 
   result = spawnPlayers()
+  if result:
+    result = spawnPendingAmoeba()
 
 proc loadWorld*(index: int): bool =
   ## Parses and instantiates a level, replacing the current world.
@@ -820,7 +886,7 @@ proc validateLevels*(): bool =
         of '@', '2', '3', '4': inc spawnCount
         of 'E': inc exits
         of 'D': inc gemCount
-        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'f', 'b': discard
+        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'f', 'b', 'a': discard
         else:
           echo "Startup check failed: unknown symbol '", symbol,
                "' in level ", i + 1

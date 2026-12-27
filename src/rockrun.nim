@@ -22,6 +22,7 @@ import game
 import world
 import contacts
 import creatures
+import amoeba
 import movement
 import ui
 import screenshots
@@ -39,6 +40,7 @@ type
     taExplodeCreature
     taCheckBlastGems
     taCheckBlock
+    taCheckAmoeba
     taFakeQuota
     taTeleport
     taKillPlayer
@@ -71,6 +73,7 @@ type
     gemsBeforeBlast: int ## gem count before the scripted detonations
     blastGemsSeen: int ## gems the detonations actually added
     butterflyCellHasGem: bool ## the butterfly's own cell became a diamond
+    amoebaCells: int ## live amoeba cells when checked
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -114,6 +117,7 @@ const
     TestAction(at: 7.2, kind: taCheckBlock, cx: 29, cy: 12, config: "cbNone"),
     TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
     TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
+    TestAction(at: 7.5, kind: taCheckAmoeba),
     TestAction(at: 8.0, kind: taScreenshot),
     TestAction(at: 8.0, kind: taFakeQuota),
     TestAction(at: 8.0, kind: taTeleport, cx: 35, cy: 19),
@@ -185,6 +189,8 @@ proc runFinalChecks() =
     "blast diamonds appeared")
   testCheck(test.butterflyCellHasGem,
     "the butterfly's own cell did not become a diamond")
+  testCheck(test.amoebaCells > 0,
+    "the amoeba did not survive in cave 1")
   testCheck(test.fireflyGemCount == 0,
     fmt"firefly explosion spawned {test.fireflyGemCount} gems (expected none)")
   testCheck(test.completed,
@@ -273,6 +279,7 @@ proc reloadLevel() =
   if world.loadWorld(gs.levelIndex):
     creatures.clearCreatures()
     creatures.spawnPending()
+    amoeba.resetAmoeba()
     if test.active and gs.levelIndex == 1:
       # Record cave-2 creature positions so the test can verify they
       # actually move (wall-hugging steering).
@@ -303,6 +310,7 @@ proc startRun() =
   if not world.loadWorld(0):
     return
   creatures.spawnPending()
+  amoeba.resetAmoeba()
   showLevelIntro()
 
 proc completeLevel() =
@@ -479,6 +487,18 @@ proc runTestScript(deltaTime: float32) =
       let actual = world.blockKindAt(action.cx, action.cy)
       testCheck(actual == expected,
         fmt"cell ({action.cx},{action.cy}) is {actual}, expected {expected}")
+    of taCheckAmoeba:
+      ## The amoeba must be alive and growing: the level places a blob
+      ## and by now it has taken at least one more cell.
+      var cells = 0
+      for y in 0 ..< world.worldH:
+        for x in 0 ..< world.worldW:
+          if world.blockKindAt(x, y) == cbAmoeba:
+            inc cells
+      test.amoebaCells = cells
+      testCheck(cells > 0, "no amoeba cells left in the cave")
+      testCheck(amoeba.lastOutcome == asAlive,
+        fmt"amoeba is not alive ({amoeba.lastOutcome})")
     of taCheckBlastGems:
       ## The diamonds are one frame old now (queued spawns flushed at
       ## end of the detonation frame): they must really exist.
@@ -676,6 +696,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
       enterPhase(phGameOver)
     creatures.crushCreaturesByBoulders()
     creatures.updateCreatures(deltaTime)
+    amoeba.updateAmoeba(deltaTime)
     if not gs.exitOpen and gs.collected >= gs.needed:
       world.openExit()
       ui.showSubMessage("EXIT OPEN!", 2.0)
@@ -787,7 +808,7 @@ proc runConfigChecks(): bool =
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
-                  "Diamond", "Sand32", "SandFine", "Wall", "Steel",
+                  "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
                   "Exit", "DustPuff", "GemSparkle", "AudioSource"]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
@@ -915,6 +936,7 @@ proc init(): orxSTATUS {.cdecl.} =
     echo "Could not load the first level"
     return STATUS_FAILURE
   creatures.spawnPending()
+  amoeba.resetAmoeba()
   if startupTest or startupTestMp:
     showLevelIntro()
   else:

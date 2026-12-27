@@ -48,15 +48,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New cave elements from the original Boulder Dash: **steel walls**
   (`W` in level data, riveted blue-grey plate) are solid and immune to
   explosions; **brick walls** (`#`) block everything too but a creature's
-  3x3 blast wrecks them. Cave borders are now steel so blasts can never
-  breach the cave.
+  3x3 blast wrecks them; **amoeba** (`a`, green slime) grows one cell per
+  tick into empty space and dirt at the original's probabilities (slow
+  for the first 40s, then the classically feared 25%/tick runaway), turns
+  into diamonds when it is enclosed and into boulders once it exceeds 200
+  cells. Cave borders are now steel so blasts can never breach the cave.
 - Creature explosions now follow the original's 3x3 blast: every cell
   around the creature is wrecked (bricks, sand and amoeba all go, steel
   survives), leaving a diamond per cell for a butterfly and empty space
   for a firefly. Body replacements are queued for the next frame so
   nothing spawns inside a body that is only deleted at end of frame.
-- Level generator (`tools/genlevels.py`) scatters steel blocks and brick
-  runs into all five caves, and validates that cave borders are steel.
+- Level generator (`tools/genlevels.py`) scatters steel blocks, brick
+  runs and amoeba blobs into all five caves, and validates that cave
+  borders are steel and every amoeba cell has room to grow.
 
 ## [1.1.0] - 2026-08-16
 

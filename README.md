@@ -32,6 +32,9 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Steel and brick walls** — steel (`W`) is solid and immune to
   explosions, brick (`#`) blocks everything too but a creature's blast
   wrecks it. Cave borders are steel so a blast can never breach the cave.
+- **Amoeba** — the classic growing slime: spreads one cell per tick into
+  empty space and dirt, turns into diamonds when you wall it in, and into
+  boulders once it grows past 200 cells.
 - **Two-tier sand subdivision** — caves start as coarse 32px sand blocks
   (seamlessly textured) that silently split into sixteen 8px blocks near
   the player. Fine-grained digging, coarse-grained body count. Loose
@@ -44,8 +47,8 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Boulders in four sizes**, from pea rocks to jamming behemoths, each
   with a physics sphere matching its visual.
 - **Procedurally generated textures** (`tools/genassets.py`): rocky
-  boulders, faceted teal gems, organic sand, brick/steel walls, firefly
-  and butterfly sprites - regenerated deterministically.
+  boulders, faceted teal gems, organic sand, brick/steel walls, amoeba
+  slime, firefly and butterfly sprites - regenerated deterministically.
 - **Retro pixel HUD font** (Bungee, SIL OFL) rendering the score,
   gem quota, timer, lives and cave name on a screen-aligned layer.
 - **Full game controller support** — digital d-pad *and* analog left-stick
@@ -265,6 +268,7 @@ Game code is MIT licensed (see LICENSE).
 ## Roadmap ideas
 
 - Magic walls that transform falling rocks into gems for a limited time
+- Slime (permeable mud that boulders sink through)
 - Gamepad rumble on crushing/thuds
 - More caves, cave editor tooling
 - Non-uniform boulder shapes and rolling physics variety
