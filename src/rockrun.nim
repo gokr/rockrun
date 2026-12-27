@@ -13,6 +13,7 @@
 import os
 import math
 import strformat
+import strutils
 import sequtils
 import options
 
@@ -36,6 +37,8 @@ type
     taSpawnGem
     taSpawnCreature
     taExplodeCreature
+    taCheckBlastGems
+    taCheckBlock
     taFakeQuota
     taTeleport
     taKillPlayer
@@ -65,6 +68,9 @@ type
     spawnedCreature: ptr orxOBJECT
     explodedGemCount: int ## diamonds from the butterfly explosion
     fireflyGemCount: int ## diamonds from the firefly explosion (none)
+    gemsBeforeBlast: int ## gem count before the scripted detonations
+    blastGemsSeen: int ## gems the detonations actually added
+    butterflyCellHasGem: bool ## the butterfly's own cell became a diamond
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -77,6 +83,8 @@ type
     failures: seq[string]
 
 const
+  ## Cells a creature explosion affects: the classic 3x3 block.
+  BlastCells = 9
   ## The startup test scenario: gravity drop, scripted dig/collect run,
   ## creature explosion regression, exit completion into cave 2.
   Scenario: seq[TestAction] = @[
@@ -85,12 +93,27 @@ const
     TestAction(at: 2.5, kind: taSpawnGem, cx: 14, cy: 2),
     TestAction(at: 3.0, kind: taBoulderFell),
     TestAction(at: 3.0, kind: taScreenshot),
-    TestAction(at: 6.5, kind: taSpawnCreature, config: "Butterfly",
+    # Butterfly blast over open sand: a 3x3 diamond burst.
+    TestAction(at: 6.4, kind: taSpawnCreature, config: "Butterfly",
                cx: 31, cy: 14),
-    TestAction(at: 6.5, kind: taExplodeCreature),
+    TestAction(at: 6.4, kind: taExplodeCreature),
+    # Firefly blast far away (so the two 3x3 blast zones do not overlap):
+    # leaves empty space behind, no diamonds.
     TestAction(at: 6.5, kind: taSpawnCreature, config: "Firefly",
-               cx: 30, cy: 14),
+               cx: 20, cy: 10),
     TestAction(at: 6.5, kind: taExplodeCreature),
+    # Butterfly blast next to brick walls: the bricks are wrecked.
+    TestAction(at: 6.6, kind: taSpawnCreature, config: "Butterfly",
+               cx: 28, cy: 12),
+    TestAction(at: 6.6, kind: taExplodeCreature),
+    # Butterfly blast next to steel: steel is indestructible.
+    TestAction(at: 6.7, kind: taSpawnCreature, config: "Butterfly",
+               cx: 22, cy: 9),
+    TestAction(at: 6.7, kind: taExplodeCreature),
+    TestAction(at: 7.0, kind: taCheckBlastGems, cx: 31, cy: 14),
+    TestAction(at: 7.2, kind: taCheckBlock, cx: 29, cy: 12, config: "cbNone"),
+    TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
+    TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
     TestAction(at: 8.0, kind: taScreenshot),
     TestAction(at: 8.0, kind: taFakeQuota),
     TestAction(at: 8.0, kind: taTeleport, cx: 35, cy: 19),
@@ -151,8 +174,17 @@ proc runFinalChecks() =
     fmt"score too low for a diamond pickup: {gs.score}")
   testCheck(movement.animSawDig,
     "the dig swing animation never triggered while digging")
-  testCheck(test.explodedGemCount == world.SubGrid * world.SubGrid,
-    fmt"butterfly explosion spawned {test.explodedGemCount} gems")
+  # A butterfly's 3x3 blast turns the surrounding cells into diamonds;
+  # a cell already holding something (a boulder or gem) is left alone,
+  # hence the range rather than an exact 9.
+  testCheck(test.explodedGemCount >= 6 and test.explodedGemCount <= BlastCells,
+    fmt"butterfly explosion queued {test.explodedGemCount} diamonds " &
+    fmt"(expected 6..{BlastCells})")
+  testCheck(test.blastGemsSeen == test.explodedGemCount,
+    fmt"only {test.blastGemsSeen} of {test.explodedGemCount} queued " &
+    "blast diamonds appeared")
+  testCheck(test.butterflyCellHasGem,
+    "the butterfly's own cell did not become a diamond")
   testCheck(test.fireflyGemCount == 0,
     fmt"firefly explosion spawned {test.fireflyGemCount} gems (expected none)")
   testCheck(test.completed,
@@ -423,18 +455,41 @@ proc runTestScript(deltaTime: float32) =
     of taExplodeCreature:
       ## Regression: exploding a creature must leave no dangling record
       ## (a falling boulder once crashed updateCreatures this way). A
-      ## butterfly bursts into diamonds, a firefly leaves nothing.
-      let gemCount = world.gems.len
+      ## butterfly bursts into diamonds, a firefly leaves nothing; the
+      ## diamonds are queued for next frame (world.blastArea), so count
+      ## the queue now and the real gems shortly afterwards
+      ## (taCheckBlastGems).
       let firefly = test.spawnedCreature != nil and
                     objectKind(test.spawnedCreature) == "Firefly"
+      if not firefly:
+        test.gemsBeforeBlast = world.gems.len
+      let before = world.pendingSpawnCount()
       creatures.explodeCreature(test.spawnedCreature)
-      let spawned = world.gems.len - gemCount
+      let queued = world.pendingSpawnCount() - before
       if firefly:
-        test.fireflyGemCount = spawned
+        test.fireflyGemCount = queued
       else:
-        test.explodedGemCount = spawned
+        test.explodedGemCount = queued
       testCheck(creatures.creatures.len == 0,
         "creature record still tracked after explosion")
+    of taCheckBlock:
+      ## Assert the structural block kind of a cell (bricks blasts wreck,
+      ## steel they do not).
+      let expected = parseEnum[CellBlockKind](action.config)
+      let actual = world.blockKindAt(action.cx, action.cy)
+      testCheck(actual == expected,
+        fmt"cell ({action.cx},{action.cy}) is {actual}, expected {expected}")
+    of taCheckBlastGems:
+      ## The diamonds are one frame old now (queued spawns flushed at
+      ## end of the detonation frame): they must really exist.
+      test.blastGemsSeen = world.gems.len - test.gemsBeforeBlast
+      for gem in world.gems:
+        if not world.isDestroyed(gem):
+          # The gems have had a frame to settle, so match by cell rather
+          # than by exact spawn position.
+          let (gx, gy) = world.cellOf(gem.getWorldPosition())
+          if gx == action.cx and gy == action.cy:
+            test.butterflyCellHasGem = true
     of taFakeQuota:
       ## Capture the collected-gem count before the level resets: the
       ## final checks run after cave 2 has loaded.
@@ -655,8 +710,11 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     runTestScript(deltaTime)
 
   ## End of frame: release objects destroyed during it (see
-  ## world.destroyObject for why deletion is deferred).
+  ## world.destroyObject for why deletion is deferred), then create the
+  ## objects queued for next frame (explosion/amoeba cell replacements) -
+  ## never in the same frame their predecessors were removed.
   world.flushDestroyed()
+  world.flushPendingSpawns()
 
 proc checkInputBindings(): bool =
   ## Verifies both keyboard and controller bindings from config.
@@ -729,8 +787,8 @@ proc runConfigChecks(): bool =
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
-                  "Diamond", "Sand32", "SandFine", "Wall", "Exit",
-                  "DustPuff", "GemSparkle", "AudioSource"]:
+                  "Diamond", "Sand32", "SandFine", "Wall", "Steel",
+                  "Exit", "DustPuff", "GemSparkle", "AudioSource"]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
       echo "Startup check failed: could not create object ", section
@@ -744,6 +802,7 @@ proc runConfigChecks(): bool =
 
   when not defined(testNoSoundCheck):
     for section in ["DigSound", "PushSound", "LandSound", "ClinkSound",
+                    "ExplodeSound", "GlassSound",
                     "CollectSound", "WinSound", "LoseSound",
                     "ExitOpenSound", "BeepSound", "BeepGoSound",
                     "GameMusic"]:

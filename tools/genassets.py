@@ -6,6 +6,7 @@ Writes 64x64 RGBA PNGs to a target directory (the creature sprites are
   boulders with shading, speckles and highlight, in three sizes.
 - diamond.png: faceted teal crystal with glow and specular lines.
 - dirt.png: organic 16px-style sand block with speckle noise.
+- steel.png: riveted steel wall plate.
 - firefly.png, butterfly.png: 4-frame wing-flap animation strips.
 Deterministic (seeded) so regeneration is reproducible.
 """
@@ -173,6 +174,35 @@ def make_diamond(seed):
     final.paste(img, (0, 0), mask)
     final.save(os.path.join(OUT_DIR, "diamond.png"))
     return final
+
+
+def make_steel():
+    """Steel wall: cool blue-grey riveted plate with a bright bevel, so
+    indestructible cells read clearly different from the brick wall."""
+    size = SIZE
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, size - 1, size - 1], fill=(96, 110, 128, 255))
+    # inner plate
+    d.rectangle([6, 6, size - 7, size - 7], fill=(126, 142, 162, 255))
+    # bevel: light top/left, dark bottom/right
+    d.line([(6, 6), (size - 7, 6)], fill=(190, 208, 228, 255), width=3)
+    d.line([(6, 6), (6, size - 7)], fill=(190, 208, 228, 255), width=3)
+    d.line([(size - 7, 6), (size - 7, size - 7)], fill=(58, 68, 84, 255),
+           width=3)
+    d.line([(6, size - 7), (size - 7, size - 7)], fill=(58, 68, 84, 255),
+           width=3)
+    # rivets in the corners
+    for cx, cy in ((16, 16), (size - 17, 16), (16, size - 17),
+                   (size - 17, size - 17)):
+        d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(56, 66, 80, 255))
+        d.ellipse([cx - 3, cy - 3, cx + 2, cy + 2],
+                  fill=(196, 212, 232, 255))
+    # brushed-metal streaks
+    for y in range(12, size - 10, 6):
+        d.line([(12, y), (size - 12, y)], fill=(140, 156, 176, 255), width=1)
+    img.save(os.path.join(OUT_DIR, "steel.png"))
+    return img
 
 
 def make_dirt(seed):
@@ -459,6 +489,7 @@ if __name__ == "__main__":
     make_icon()
     make_diamond(5)
     make_dirt(3)
+    make_steel()
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
     # (turns left).
     make_firefly("firefly", (90, 235, 225), (40, 190, 210), 51)

@@ -24,6 +24,19 @@ type
     refined*: bool
     center*: orxVECTOR
 
+  CellBlockKind* = enum
+    cbNone ## nothing structural in the cell (may hold gems, rocks, ...)
+    cbSand ## sand block or refined grains (see sandCells)
+    cbBrick ## brick wall: solid, wrecked by a creature blast
+    cbSteel ## steel wall: solid and immune to blasts
+
+  CellBlock* = object
+    ## What structurally occupies a cell. Sand lives in `sandCells` as
+    ## well (two-tier subdivision); the other kinds are plain solid
+    ## blocks and are only known here.
+    kind*: CellBlockKind
+    obj*: ptr orxOBJECT
+
   Player* = object
     ## One hero: physics object, spawn point and per-player state.
     ## Single-player runs use players[0]; the multiplayer fields
@@ -48,6 +61,8 @@ const
   SubBlock* = CellSize / SubGrid.float32
   ## Maximum grains that may become loose simultaneously (--sand option).
   MaxLooseGrains = 300
+  ## Safety cap on queued cell spawns per frame (blast + amoeba growth).
+  MaxPendingSpawns = 512
 
 proc computeSubOffsets(): array[SubGrid * SubGrid, tuple[x, y: float32]]
     {.compileTime.} =
@@ -73,7 +88,8 @@ var
   ## the single source of truth for digging - never stale pointers.
   grainCounts*: seq[int]
   ## Per-cell live grain counts (creature steering hint).
-  walls*: seq[bool]
+  blocks*: seq[CellBlock]
+  ## Per-cell structural occupancy (see CellBlockKind).
   wallObjects: seq[ptr orxOBJECT]
   pendingCreatures*: seq[tuple[config: string, x, y: int]]
   players*: seq[Player]
@@ -95,6 +111,7 @@ var
   ## Opt-in experimental loose sand (--sand): boulders turn pressed sand
   ## grains dynamic so they give way.
   looseGrainCount = 0
+  pendingSpawns: seq[tuple[x, y: int, config: string]]
 
 proc playerObj*(): ptr orxOBJECT =
   ## The first hero's physics object (single-player semantics), nil when
@@ -183,7 +200,12 @@ proc structureValid(gameObject: ptr orxOBJECT): bool =
       guid != STRUCTURE_GUID_MAGIC_TAG_DELETED
 
 proc removeTracked(gameObject: ptr orxOBJECT) =
-  for tracking in [addr world.boulders, addr world.gems, addr world.dirts]:
+  ## Drops an object from every tracking list. Wall-like blocks (brick,
+  ## steel, amoeba) live in wallObjects and ARE destroyed during play
+  ## now (blasts wreck bricks and amoeba), so they must be untracked here
+  ## too - a stale pointer would crash the next level teardown.
+  for tracking in [addr world.boulders, addr world.gems, addr world.dirts,
+                   addr wallObjects]:
     let index = tracking[].find(gameObject)
     if index >= 0:
       tracking[].delete(index)
@@ -268,13 +290,131 @@ proc killPlayer*(index: int; reason: string): bool =
     destroyObject(hero.obj)
     hero.obj = nil
 
-proc cellBlocked(x, y: int): bool =
-  ## True when a cell can't be used for respawn: wall, big sand block,
-  ## or live refined grains.
+proc cellBlocked*(x, y: int): bool =
+  ## True when a cell is structurally solid: wall, brick, steel, amoeba,
+  ## big sand block, or live refined grains.
   if x < 0 or x >= worldW or y < 0 or y >= worldH:
     return true
   let index = cellIndex(x, y)
-  walls[index] or sandCells[index].big != nil or grainCounts[index] > 0
+  blocks[index].kind != cbNone or sandCells[index].big != nil or
+    grainCounts[index] > 0
+
+proc blockKindAt*(x, y: int): CellBlockKind =
+  ## What structurally occupies a cell; out of bounds counts as steel.
+  if x < 0 or x >= worldW or y < 0 or y >= worldH:
+    return cbSteel
+  blocks[cellIndex(x, y)].kind
+
+proc clearNonSandBlock(x, y: int) =
+  ## Removes a brick/steel/amoeba block: destroys its object and marks
+  ## the cell free.
+  let index = cellIndex(x, y)
+  let gameObject = blocks[index].obj
+  blocks[index] = CellBlock()
+  if gameObject != nil:
+    destroyObject(gameObject)
+
+proc queueCellSpawn*(x, y: int; config: string) =
+  ## Queues an object to be created in a cell on the NEXT frame. Used when
+  ## a cell's old occupant is destroyed in the same tick: the old body is
+  ## only deleted at end of frame (see destroyObject), and spawning the
+  ## replacement immediately would leave two bodies overlapping and get
+  ## the new object flung away by the solver.
+  if pendingSpawns.len < MaxPendingSpawns:
+    pendingSpawns.add((x: x, y: y, config: config))
+
+proc pendingSpawnCount*(): int =
+  ## How many cell objects are queued for next frame (tests / diagnostics).
+  pendingSpawns.len
+
+proc flushPendingSpawns*() =
+  ## Creates the objects queued last frame. Call once per frame before
+  ## the game logic runs (and after the previous frame's deletions).
+  for spawn in pendingSpawns:
+    let position = cellWorld(spawn.x, spawn.y)
+    if spawn.config == "Diamond":
+      let gem = objectCreateFromConfig("Diamond")
+      if gem != nil:
+        discard gem.setPosition(newVector(position.fX, position.fY, GemZ))
+        discard gem.addFX("SparkleFX")
+        gems.add(gem)
+    elif spawn.config == "Boulder":
+      let boulder = objectCreateFromConfig("Boulder")
+      if boulder != nil:
+        discard boulder.setPosition(newVector(position.fX, position.fY,
+                                              BoulderZ))
+        boulders.add(boulder)
+  pendingSpawns.setLen(0)
+
+proc clearCell*(x, y: int) =
+  ## Removes whatever structurally occupies a cell: a brick/steel/amoeba
+  ## block, a big sand block or its refined grains.
+  let index = cellIndex(x, y)
+  if blocks[index].kind != cbNone:
+    clearNonSandBlock(x, y)
+  if sandCells[index].big != nil:
+    destroyObject(sandCells[index].big)
+    sandCells[index].big = nil
+  if grainCounts[index] > 0:
+    var doomed: seq[ptr orxOBJECT]
+    for grain in fineGrains:
+      if grain != nil and not isDestroyed(grain):
+        let (gx, gy) = cellOf(grain.getWorldPosition())
+        if gx == x and gy == y:
+          doomed.add(grain)
+    for grain in doomed:
+      let grainIndex = fineGrains.find(grain)
+      if grainIndex >= 0:
+        fineGrains.delete(grainIndex)
+      destroyObject(grain)
+    # Keep the per-cell count in sync: creatures, respawn placement and
+    # cellBlocked all read it as the live-grain truth.
+    grainCounts[index] = 0
+
+proc cellHasBody(x, y: int): bool =
+  ## True when a dynamic thing sits in the cell: boulder, gem, hero or
+  ## creature. Blast replacements are never spawned inside one of those
+  ## (overlapping bodies get flung away by the solver).
+  if x < 0 or x >= worldW or y < 0 or y >= worldH:
+    return true
+  let center = cellWorld(x, y)
+  for boulder in boulders:
+    if not isDestroyed(boulder):
+      let p = boulder.getWorldPosition()
+      if abs(p.fX - center.fX) < 22.0 and abs(p.fY - center.fY) < 22.0:
+        return true
+  for gem in gems:
+    if not isDestroyed(gem):
+      let p = gem.getWorldPosition()
+      if abs(p.fX - center.fX) < 22.0 and abs(p.fY - center.fY) < 22.0:
+        return true
+  for hero in players:
+    if hero.obj != nil and not hero.down:
+      let p = hero.obj.getWorldPosition()
+      if abs(p.fX - center.fX) < 26.0 and abs(p.fY - center.fY) < 26.0:
+        return true
+  result = false
+
+proc blastArea*(cx, cy: int; toDiamonds: bool) =
+  ## Classic Boulder Dash 3x3 creature explosion: every cell around the
+  ## blast is wrecked - brick walls, sand and amoeba all go. Steel walls
+  ## survive (the original's SetCellButPreserveSteelWall). A butterfly's
+  ## blast leaves a diamond wherever it is not standing on a boulder, a
+  ## gem or a hero; a firefly's leaves empty space. Replacements are
+  ## queued for next frame, once the old bodies are really gone from the
+  ## physics world.
+  for oy in -1 .. 1:
+    for ox in -1 .. 1:
+      let x = cx + ox
+      let y = cy + oy
+      if x < 0 or x >= worldW or y < 0 or y >= worldH:
+        continue
+      if blocks[cellIndex(x, y)].kind == cbSteel:
+        continue
+      let occupied = cellHasBody(x, y)
+      clearCell(x, y)
+      if toDiamonds and not occupied:
+        queueCellSpawn(x, y, "Diamond")
 
 proc freeRespawnSpot(index: int): orxVECTOR =
   ## The hero's spawn cell, or the nearest free cell around it when the
@@ -520,8 +660,9 @@ proc clearWorld*() =
   fineGrains.setLen(0)
   grainCounts.setLen(0)
   sandCells.setLen(0)
-  walls.setLen(0)
+  blocks.setLen(0)
   pendingCreatures.setLen(0)
+  pendingSpawns.setLen(0)
   destroyObject(exitObject)
   exitObject = nil
   for hero in players:
@@ -570,20 +711,22 @@ proc buildWorld(level: LevelDef): bool =
   sandCells = newSeq[SandCell](worldW * worldH)
   grainCounts = newSeq[int](worldW * worldH)
   fineGrains.setLen(0)
-  walls = newSeq[bool](worldW * worldH)
+  blocks = newSeq[CellBlock](worldW * worldH)
 
   var playerCount, exitCount = 0
   for y, row in level.rows:
     for x, symbol in row:
       let position = cellWorld(x, y)
       case symbol
-      of '#':
-        walls[cellIndex(x, y)] = true
-        let wall = objectCreateFromConfig("Wall")
+      of '#', 'W':
+        let configName = (if symbol == 'W': "Steel" else: "Wall")
+        let wall = objectCreateFromConfig(configName)
         if wall == nil or wall.setPosition(position).isFailure:
           echo "Could not create a wall at ", x, ",", y
           return false
         wallObjects.add(wall)
+        blocks[cellIndex(x, y)] = CellBlock(
+          kind: (if symbol == 'W': cbSteel else: cbBrick), obj: wall)
       of '.':
         let sand = objectCreateFromConfig("Sand32")
         if sand == nil or sand.setPosition(position).isFailure:
@@ -677,7 +820,7 @@ proc validateLevels*(): bool =
         of '@', '2', '3', '4': inc spawnCount
         of 'E': inc exits
         of 'D': inc gemCount
-        of ' ', '#', '.', 'o', 'O', 'Q', 'R', 'f', 'b': discard
+        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'f', 'b': discard
         else:
           echo "Startup check failed: unknown symbol '", symbol,
                "' in level ", i + 1

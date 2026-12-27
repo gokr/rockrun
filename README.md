@@ -27,7 +27,11 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Fireflies and butterflies** — classic wall huggers. Fireflies keep the
   wall on their left, butterflies on their right, they move between cells
   with deterministic turning decisions, kill you on touch, and a boulder
-  falling fast enough crushes one into a burst of nine diamonds.
+  running into one crushes it: a butterfly's 3x3 blast turns the
+  surrounding cells into diamonds, a firefly's leaves empty space.
+- **Steel and brick walls** — steel (`W`) is solid and immune to
+  explosions, brick (`#`) blocks everything too but a creature's blast
+  wrecks it. Cave borders are steel so a blast can never breach the cave.
 - **Two-tier sand subdivision** — caves start as coarse 32px sand blocks
   (seamlessly textured) that silently split into sixteen 8px blocks near
   the player. Fine-grained digging, coarse-grained body count. Loose
@@ -40,8 +44,8 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Boulders in four sizes**, from pea rocks to jamming behemoths, each
   with a physics sphere matching its visual.
 - **Procedurally generated textures** (`tools/genassets.py`): rocky
-  boulders, faceted teal gems, organic sand, firefly and butterfly
-  sprites - regenerated deterministically.
+  boulders, faceted teal gems, organic sand, brick/steel walls, firefly
+  and butterfly sprites - regenerated deterministically.
 - **Retro pixel HUD font** (Bungee, SIL OFL) rendering the score,
   gem quota, timer, lives and cave name on a screen-aligned layer.
 - **Full game controller support** — digital d-pad *and* analog left-stick

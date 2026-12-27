@@ -64,10 +64,11 @@ const
   CreatureCrushSpeed = 40.0'f32
 
 proc blockedAt(cx, cy: int): bool =
-  ## True when a cell stops a creature: outside, wall, or any sand.
+  ## True when a cell stops a creature: outside, a structural block
+  ## (brick, steel, amoeba), or any sand.
   if cx < 0 or cx >= worldW or cy < 0 or cy >= worldH:
     return true
-  if world.walls[cy * worldW + cx]:
+  if world.blockKindAt(cx, cy) != cbNone:
     return true
   let cell = world.sandCells[cy * worldW + cx]
   if cell.refined:
@@ -145,8 +146,10 @@ proc spawnCreature*(configName: string; cx, cy: int;
 proc explodeCreature*(gameObject: ptr orxOBJECT) =
   ## A boulder crushed the creature, classic Boulder Dash style: a
   ## butterfly bursts into diamonds, a firefly explodes to empty space
-  ## and leaves nothing behind. The creature record is removed from
-  ## tracking so later frames never dereference the destroyed object.
+  ## and leaves nothing behind. Either way the blast wrecks the 3x3
+  ## cells around it (brick walls, sand and amoeba; steel survives) -
+  ## see world.blastArea. The creature record is removed from tracking so
+  ## later frames never dereference the destroyed object.
   if gameObject == nil or world.isDestroyed(gameObject):
     return
   var kind = (if objectKind(gameObject) == "Firefly": ckFirefly
@@ -156,6 +159,7 @@ proc explodeCreature*(gameObject: ptr orxOBJECT) =
       kind = creatures[index].kind
       creatures.delete(index)
   let position = gameObject.getWorldPosition()
+  let (cellX, cellY) = world.cellOf(position)
   let hero = world.playerObj()
   if kind == ckFirefly:
     world.spawnBurst("DustPuff", position, 6)
@@ -165,18 +169,7 @@ proc explodeCreature*(gameObject: ptr orxOBJECT) =
     world.spawnBurst("GemSparkle", position, 5)
     if hero != nil:
       discard hero.addSound("GlassSound")
-    for offset in world.SubOffsets:
-      let spot = newVector(position.fX + offset.x, position.fY + offset.y, 0.0)
-      let (cx, cy) = world.cellOf(spot)
-      var spawn = spot
-      if blockedAt(cx, cy):
-        # Never push gems inside static sand; pile them on the creature spot.
-        spawn = position
-      let gem = objectCreateFromConfig("Diamond")
-      if gem != nil:
-        discard gem.setPosition(spawn)
-        discard gem.addFX("SparkleFX")
-        world.gems.add(gem)
+  world.blastArea(cellX, cellY, toDiamonds = (kind == ckButterfly))
   world.destroyObject(gameObject)
   gs.hudDirty = true
 

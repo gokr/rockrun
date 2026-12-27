@@ -1,24 +1,30 @@
 """Generate Rockrun level data (levels.ini).
 
-Levels are ASCII maps: '#' wall, '.' dirt, ' ' empty, 'O' boulder,
-'D' diamond, '@'/'2'/'3'/'4' player spawns (P1-P4), 'E' exit. Validation guarantees:
+Levels are ASCII maps: '#' brick wall (blast wreckable), 'W' steel wall
+(indestructible), '.' dirt, ' ' empty, 'O' boulder, 'D' diamond,
+'@'/'2'/'3'/'4' player spawns (P1-P4), 'E' exit, 'f'/'b' firefly/butterfly,
+Validation guarantees:
   - exact width/height per row
   - 1-4 player spawns and exactly one 'E'
   - spawn cells are clear and nothing may drop on them
   - every boulder/diamond starts supported by something solid below
-  - interior rows end at the border wall
+  - the cave border is steel (nothing can blast through it)
 The output is deterministic (seeded RNG).
 """
 import random
 import os
 
-WALL, DIRT, EMPTY, BOULDER, GEM, START, EXIT = '#', '.', ' ', 'O', 'D', '@', 'E'
+WALL, STEEL, DIRT, EMPTY, BOULDER, GEM, START, EXIT = (
+    '#', 'W', '.', ' ', 'O', 'D', '@', 'E')
+AMOEBA = 'a'
 SPAWNS = {'@', '2', '3', '4'}
 
 
 def make_level(w, h):
-    g = [[WALL if y in (0, h - 1) or x in (0, w - 1) else DIRT for x in range(w)]
-         for y in range(h)]
+    # The border is steel: creatures can blast brick walls away, so a
+    # brick border would eventually leak the player out of the cave.
+    g = [[STEEL if y in (0, h - 1) or x in (0, w - 1) else DIRT
+          for x in range(w)] for y in range(h)]
     return g
 
 
@@ -32,7 +38,55 @@ BOULDER_ANY = {'o', 'O', 'Q', 'R'}
 
 
 def supported(g, x, y):
-    return g[y + 1][x] in (DIRT, WALL, GEM) or g[y + 1][x] in BOULDER_ANY
+    return (g[y + 1][x] in (DIRT, WALL, STEEL, GEM, AMOEBA) or
+            g[y + 1][x] in BOULDER_ANY)
+
+
+def place_brick(g, rng, w, h, count, reserved, bands=None):
+    """Places small brick-wall runs inside untouched dirt: solid like a
+    wall, but a creature's 3x3 blast wrecks them (unlike steel)."""
+    placed = 0
+    tries = 0
+    while placed < count and tries < 4000:
+        tries += 1
+        x = rng.randrange(3, w - 7)
+        y = rng.randrange(3, h - 4)
+        length = rng.choice((3, 4, 5))
+        cells = [(x + dx, y) for dx in range(length)]
+        if any((cx, cy) in reserved or g[cy][cx] != DIRT
+               for cx, cy in cells):
+            continue
+        if bands and not any(bx0 <= x <= bx1 and by0 <= y <= by1
+                             for bx0, by0, bx1, by1 in bands):
+            continue
+        for cx, cy in cells:
+            g[cy][cx] = WALL
+            reserved.add((cx, cy))
+        placed += 1
+    return placed
+
+
+def scatter_steel(g, rng, w, h, count, reserved):
+    """Places small steel blocks/pillars inside untouched dirt: they are
+    the indestructible punctuation of a cave, so blasts and growth never
+    change them."""
+    placed = 0
+    tries = 0
+    while placed < count and tries < 4000:
+        tries += 1
+        x = rng.randrange(3, w - 4)
+        y = rng.randrange(3, h - 4)
+        if (x, y) in reserved:
+            continue
+        # only overwrite pure untouched dirt, never break a boulder/gem fix
+        cells = [(x + dx, y + dy) for dy in range(2) for dx in range(2)]
+        if any((cx, cy) in reserved or g[cy][cx] != DIRT for cx, cy in cells):
+            continue
+        for cx, cy in cells:
+            g[cy][cx] = STEEL
+            reserved.add((cx, cy))
+        placed += 1
+    return placed
 
 
 def scatter_big(g, rng, w, h, ring, symbol, count, reserved):
@@ -113,6 +167,11 @@ def emit(name, section, g, needed, time_limit):
                 assert g[y][x - 1] == EMPTY or g[y][x + 1] == EMPTY or \
                     g[y - 1][x] == EMPTY or g[y + 1][x] == EMPTY, \
                     (name, x, y, 'creature enclosed in dirt')
+    # the border must be steel: blasts wreck brick walls
+    for x in range(w):
+        assert g[0][x] == STEEL and g[h - 1][x] == STEEL, (name, x, 'border')
+    for y in range(h):
+        assert g[y][0] == STEEL and g[y][w - 1] == STEEL, (name, y, 'border')
     # nothing may start mid-air; creatures must spawn in open space
     for y in range(h - 2):
         for x in range(w):
@@ -168,6 +227,11 @@ def level1():
     for x in range(2, 13):
         for y in range(3, 5):
             reserved.add((x, y))
+    # keep the scripted-test dig corridor and exit approach clear
+    for x in range(2, 13):
+        for y in (3, 4):
+            reserved.add((x, y))
+    reserved |= {(x, 19) for x in range(35, 38)}
     scatter_big(g, rng, w, h, 1, 'Q', 1, reserved)
     placed = scatter(g, rng, w, h, BOULDER, 14, reserved, bands)
     for i, (bx, by) in enumerate(placed):
@@ -176,6 +240,9 @@ def level1():
     # gems: corridor one already placed; others in dirt + some in cavern floors
     gbands = [(2, 4, 20, 9), (9, 12, 17, 13), (4, 16, 12, 17), (21, 8, 38, 13), (13, 18, 20, 19)]
     scatter(g, rng, w, h, GEM, 12, reserved, gbands)
+    # steel: a sturdy block in the lower cavern (indestructible)
+    scatter_steel(g, rng, w, h, 1, reserved)
+    place_brick(g, rng, w, h, 3, reserved)
     return emit("First Descent", "Level1", g, 8, 200)
 
 
@@ -229,6 +296,9 @@ def level2():
             g[by][bx] = 'o'
     gbands = [(6, 6, 45, 23), (16, 14, 32, 16), (12, 19, 24, 20), (28, 21, 44, 22)]
     scatter(g, rng, w, h, GEM, 24, reserved, gbands)
+    # steel pillars in the dirt between the halls + two amoeba blobs
+    scatter_steel(g, rng, w, h, 4, reserved)
+    place_brick(g, rng, w, h, 6, reserved)
     return emit("Rolling Fields", "Level2", g, 16, 260)
 
 
@@ -275,6 +345,8 @@ def level3():
             g[by][bx] = 'o'
     gbands = [(4, 4, 44, 23), (6, 16, 20, 18), (27, 10, 42, 12), (8, 21, 40, 22)]
     scatter(g, rng, w, h, GEM, 30, reserved, gbands)
+    scatter_steel(g, rng, w, h, 6, reserved)
+    place_brick(g, rng, w, h, 8, reserved)
     return emit("Deep Vault", "Level3", g, 20, 320)
 
 
@@ -321,6 +393,8 @@ def level4():
     gbands = [(13, 9, 43, 19), (10, 22, 20, 23), (24, 24, 40, 25), (6, 13, 8, 20),
               (48, 8, 49, 18), (2, 9, 8, 12), (30, 2, 38, 3)]
     scatter(g, rng, w, h, GEM, 32, reserved, gbands)
+    scatter_steel(g, rng, w, h, 6, reserved)
+    place_brick(g, rng, w, h, 8, reserved)
     return emit("Rumbling Depths", "Level4", g, 20, 380)
 
 
@@ -368,12 +442,16 @@ def level5():
     gbands = [(8, 10, 22, 16), (32, 6, 46, 12), (10, 21, 34, 23), (38, 20, 48, 22),
               (2, 7, 7, 20), (50, 5, 53, 20), (23, 9, 30, 13), (24, 17, 46, 19)]
     scatter(g, rng, w, h, GEM, 36, reserved, gbands)
+    scatter_steel(g, rng, w, h, 8, reserved)
+    place_brick(g, rng, w, h, 9, reserved)
     return emit("The Final Chamber", "Level5", g, 26, 450)
 
 
 if __name__ == '__main__':
     parts = ["; Rockrun levels - generated by tools/genlevels.py",
-             "; '#' wall  '.' dirt  ' ' empty  'O' boulder  'D' diamond  'E' exit",
+             "; '#' brick wall  'W' steel wall  '.' dirt  ' ' empty",
+             "; 'O' boulder  'o'/'Q'/'R' small/big/huge boulder  'D' diamond",
+             "; 'E' exit  'f' firefly  'b' butterfly",
              "; '@'/'2'/'3'/'4' player spawns (P1-P4)",
              ""]
     for fn in (level1, level2, level3, level4, level5):
