@@ -18,9 +18,13 @@ const
   CrushMomentum* = 10.0'f32
   ## Boulders heavier than this crush even when they settle slowly onto
   ## the hero - lighter ones can be held/stood under (dug out and
-  ## supported on the head). With density 12: pebble 0.077, classic
-  ## 0.207 (both holdable), big 0.52, huge 0.98 (crushing).
-  HoldMass* = 0.3'f32
+  ## supported on the head). Only the largest boulder crushes on a
+  ## gentle landing: with the current density 12 and scales
+  ## 0.36/0.5/0.68/0.84 the measured masses are pebble 0.50, classic
+  ## 0.97, big 1.79 (all holdable) and huge 2.72 (crushing). The startup
+  ## config check asserts these against the config so the threshold can
+  ## never quietly drift out of range again.
+  HoldMass* = 2.2'f32
   ## Approaches faster than this are impacts, not settling: a holdable
   ## boulder dropped onto the hero from height still crushes
   ## (a settle from digging under it closes at ~100-150 px/s,

@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundled orx.dll explicitly).
 - App icon generated into `assets/rockrun.png` and bundled into the
   Linux AppImage template.
+- Boulder holding actually works: `HoldMass` was 0.3 while the
+  configured boulders weigh 0.50 (pebble), 0.97 (classic), 1.79 (big)
+  and 2.72 (huge), so every rock beyond a pebble crushed the hero on a
+  gentle landing. `HoldMass` is now 2.2 - every boulder except the
+  largest can be held on the head, only `BoulderHuge` crushes. The
+  startup config check asserts the four configured masses against the
+  rule so the threshold can't silently drift again.
 
 ## [1.1.0] - 2026-08-16
 

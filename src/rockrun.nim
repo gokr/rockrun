@@ -743,6 +743,22 @@ proc runConfigChecks(): bool =
     return false
 
   echo "Rockrun config checks passed"
+  # Boulders that can be held on the hero's head are decided by mass
+  # against HoldMass (game.nim). Assert the configured scales/density
+  # actually land on the intended side of that threshold: every boulder
+  # except the largest must be holdable.
+  for section in ["BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge"]:
+    let boulder = objectCreateFromConfig(section)
+    if boulder == nil:
+      echo "Startup check failed: could not create object ", section
+      return false
+    let mass = boulder.getMass()
+    discard objectDelete(boulder)
+    let holdable = section != "BoulderHuge"
+    if (mass <= HoldMass) != holdable:
+      echo "Startup check failed: ", section, " mass ", mass,
+           " does not match the hold rule (HoldMass=", HoldMass, ")"
+      return false
   result = true
 
 proc init(): orxSTATUS {.cdecl.} =
