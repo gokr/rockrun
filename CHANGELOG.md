@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   4-frame wing-flap strips (`tools/genassets.py`) played through ORX
   animation sets (`FireflyAnimSet`/`ButterflyAnimSet`), asserted by the
   startup config check.
+- Creature steering follows the original Boulder Dash rule exactly:
+  preferred turn first (firefly left/counter-clockwise, butterfly
+  right/clockwise), then straight on, else turn in place. Restores
+  classic edge-of-open-space patrols instead of straight-line flight.
+- Creatures collide with each other and never target the same cell
+  (previously `CreaturePart CheckMask 0xFF7F` let them pass through
+  one another); steering also treats occupied cells as blocked.
 
 ## [1.1.0] - 2026-08-16
 
