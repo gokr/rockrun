@@ -1,10 +1,12 @@
 """Generate Rockrun's procedural textures (CC0, self-made).
 
-Writes 64x64 RGBA PNGs to a target directory:
+Writes 64x64 RGBA PNGs to a target directory (the creature sprites are
+4-frame horizontal strips, 256x64):
 - boulder.png, boulder_small.png, boulder_big.png: irregular rocky
   boulders with shading, speckles and highlight, in three sizes.
 - diamond.png: faceted teal crystal with glow and specular lines.
 - dirt.png: organic 16px-style sand block with speckle noise.
+- firefly.png, butterfly.png: 4-frame wing-flap animation strips.
 Deterministic (seeded) so regeneration is reproducible.
 """
 import math
@@ -217,37 +219,50 @@ def make_dirt(seed):
 
 
 def make_firefly(name, body_rgb, wing_rgb, seed):
-    """Glowing bug sprite: winged critter that hugs walls. Drawn large in
-    the canvas so the critter reads clearly at game scale."""
+    """Glowing winged critter, drawn as a 4-frame horizontal animation
+    strip (256x64): the wings spread, beat half-way, fold down and beat
+    half-way again so ORX can loop it while the creature flies. Drawn
+    large in the canvas so the critter reads clearly at game scale."""
     r = random.Random(seed)
     size = SIZE
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    cx, cy = size / 2, size / 2
+    frames = 4
+    # Wing openness per frame: open, mid, folded, mid (a loopable flap).
+    lifts = [1.0, 0.55, 0.1, 0.55]
+    strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
+    for frame, lift in enumerate(lifts):
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        cx, cy = size / 2, size / 2 + (frame % 2) * 1.0
 
-    glow = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(glow).ellipse([2, 2, size - 2, size - 2], fill=90)
-    glow = glow.filter(ImageFilter.GaussianBlur(6))
-    glow_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    glow_img.paste(Image.new("RGB", (size, size), body_rgb), (0, 0), glow)
-    img.paste(glow_img, (0, 0), glow)
+        glow = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(glow).ellipse([2, 2, size - 2, size - 2], fill=90)
+        glow = glow.filter(ImageFilter.GaussianBlur(6))
+        glow_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        glow_img.paste(Image.new("RGB", (size, size), body_rgb), (0, 0),
+                       glow)
+        img.paste(glow_img, (0, 0), glow)
 
-    d = ImageDraw.Draw(img)
-    # two big wings reaching the canvas edges
-    for sx in (-1, 1):
-        wpts = [(cx, cy - 4),
-                (cx + sx * 30, cy - 18),
-                (cx + sx * 28, cy + 4),
-                (cx, cy + 8)]
-        d.polygon(wpts, fill=wing_rgb + (170,), outline=(20, 20, 40, 255))
-    # body
-    d.ellipse([cx - 13, cy - 13, cx + 13, cy + 13],
-              fill=body_rgb + (255,), outline=(25, 25, 45, 255))
-    d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=(255, 255, 255, 255))
-    # eyes
-    d.ellipse([cx - 8, cy - 9, cx - 2, cy - 3], fill=(10, 10, 25, 255))
-    d.ellipse([cx + 2, cy - 9, cx + 8, cy - 3], fill=(10, 10, 25, 255))
-    img.save(os.path.join(OUT_DIR, f"{name}.png"))
-    return img
+        d = ImageDraw.Draw(img)
+        # two big wings: vertical spread and reach follow the flap phase
+        top_y = cy - 4 - 14.0 * lift
+        outer_y = cy + 4 - 6.0 * lift
+        reach = 20.0 + 10.0 * lift
+        for sx in (-1, 1):
+            wpts = [(cx, cy - 4),
+                    (cx + sx * reach, top_y),
+                    (cx + sx * (reach - 2.0), outer_y),
+                    (cx, cy + 8)]
+            d.polygon(wpts, fill=wing_rgb + (170,),
+                      outline=(20, 20, 40, 255))
+        # body
+        d.ellipse([cx - 13, cy - 13, cx + 13, cy + 13],
+                  fill=body_rgb + (255,), outline=(25, 25, 45, 255))
+        d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=(255, 255, 255, 255))
+        # eyes
+        d.ellipse([cx - 8, cy - 9, cx - 2, cy - 3], fill=(10, 10, 25, 255))
+        d.ellipse([cx + 2, cy - 9, cx + 8, cy - 3], fill=(10, 10, 25, 255))
+        strip.paste(img, (frame * size, 0), img)
+    strip.save(os.path.join(OUT_DIR, f"{name}.png"))
+    return strip
 
 
 def make_hero_strips():

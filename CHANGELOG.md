@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   largest can be held on the head, only `BoulderHuge` crushes. The
   startup config check asserts the four configured masses against the
   rule so the threshold can't silently drift again.
+- Fireflies and butterflies flap while they fly: their sprites are now
+  4-frame wing-flap strips (`tools/genassets.py`) played through ORX
+  animation sets (`FireflyAnimSet`/`ButterflyAnimSet`), asserted by the
+  startup config check.
 
 ## [1.1.0] - 2026-08-16
 

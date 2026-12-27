@@ -743,6 +743,20 @@ proc runConfigChecks(): bool =
     return false
 
   echo "Rockrun config checks passed"
+  # Creatures flap while flying: their animation set must resolve to the
+  # looping flight animation (an empty name means the AnimationSet was
+  # dropped from the object config and the sprite would sit frozen).
+  for (section, anim) in [("Firefly", "FlyF"), ("Butterfly", "FlyB")]:
+    let critter = objectCreateFromConfig(section)
+    if critter == nil:
+      echo "Startup check failed: could not create object ", section
+      return false
+    let current = critter.getCurrentAnim()
+    discard objectDelete(critter)
+    if current == nil or $current != anim:
+      echo "Startup check failed: ", section, " has flight animation '",
+           (if current == nil: "" else: $current), "' instead of ", anim
+      return false
   # Boulders that can be held on the hero's head are decided by mass
   # against HoldMass (game.nim). Assert the configured scales/density
   # actually land on the intended side of that threshold: every boulder
