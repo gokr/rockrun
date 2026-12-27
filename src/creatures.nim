@@ -53,6 +53,15 @@ const
   StuckWindow = 0.35'f32
   StuckMinProgress = 4.0'f32
   StuckLimit = 0.5'f32
+  ## A boulder whose centre is within this many pixels of a creature's
+  ## centre (plus the boulder's own radius) counts as touching it for the
+  ## crush test. Creature bodies are 11px, pebbles 11.5px, classic 16px.
+  CreatureCrushReach = 13.0'f32
+  ## A boulder moving toward a creature faster than this crushes it.
+  ## Pushing a boulder rolls it at ~200px/s and a fall reaches ~300px/s,
+  ## while a resting boulder reads 0 - so anything that genuinely moves
+  ## into a creature pops it, from any direction.
+  CreatureCrushSpeed = 40.0'f32
 
 proc blockedAt(cx, cy: int): bool =
   ## True when a cell stops a creature: outside, wall, or any sand.
@@ -134,31 +143,73 @@ proc spawnCreature*(configName: string; cx, cy: int;
     chooseDirection(creatures[index], index)
 
 proc explodeCreature*(gameObject: ptr orxOBJECT) =
-  ## A falling boulder crushed the creature: burst into nine diamonds.
-  ## The creature record is removed from tracking so later frames never
-  ## dereference the destroyed object.
+  ## A boulder crushed the creature, classic Boulder Dash style: a
+  ## butterfly bursts into diamonds, a firefly explodes to empty space
+  ## and leaves nothing behind. The creature record is removed from
+  ## tracking so later frames never dereference the destroyed object.
   if gameObject == nil or world.isDestroyed(gameObject):
     return
+  var kind = (if objectKind(gameObject) == "Firefly": ckFirefly
+              else: ckButterfly)
   for index in countdown(creatures.high, 0):
     if creatures[index].obj == gameObject:
+      kind = creatures[index].kind
       creatures.delete(index)
   let position = gameObject.getWorldPosition()
-  world.spawnBurst("GemSparkle", position, 5)
-  discard gameObject.addSound("ClinkSound")
-  for offset in world.SubOffsets:
-    let spot = newVector(position.fX + offset.x, position.fY + offset.y, 0.0)
-    let (cx, cy) = world.cellOf(spot)
-    var spawn = spot
-    if blockedAt(cx, cy):
-      # Never push gems inside static sand; pile them on the creature spot.
-      spawn = position
-    let gem = objectCreateFromConfig("Diamond")
-    if gem != nil:
-      discard gem.setPosition(spawn)
-      discard gem.addFX("SparkleFX")
-      world.gems.add(gem)
+  let hero = world.playerObj()
+  if kind == ckFirefly:
+    world.spawnBurst("DustPuff", position, 6)
+    if hero != nil:
+      discard hero.addSound("ExplodeSound")
+  else:
+    world.spawnBurst("GemSparkle", position, 5)
+    if hero != nil:
+      discard hero.addSound("GlassSound")
+    for offset in world.SubOffsets:
+      let spot = newVector(position.fX + offset.x, position.fY + offset.y, 0.0)
+      let (cx, cy) = world.cellOf(spot)
+      var spawn = spot
+      if blockedAt(cx, cy):
+        # Never push gems inside static sand; pile them on the creature spot.
+        spawn = position
+      let gem = objectCreateFromConfig("Diamond")
+      if gem != nil:
+        discard gem.setPosition(spawn)
+        discard gem.addFX("SparkleFX")
+        world.gems.add(gem)
   world.destroyObject(gameObject)
   gs.hudDirty = true
+
+proc crushCreaturesByBoulders*() =
+  ## Per-frame crush test for creatures: any boulder actually moving onto
+  ## a creature pops it, whatever direction it comes from. Contact events
+  ## only fire when two bodies first touch, so a boulder resting against a
+  ## creature that is then pushed into it (or a creature running into a
+  ## resting boulder that then moves) never re-reports - proximity plus
+  ## the boulder's own velocity catches those cases too.
+  var index = creatures.high
+  while index >= 0:
+    let creature = creatures[index]
+    if creature.obj != nil and not world.isDestroyed(creature.obj):
+      let cpos = creature.obj.getWorldPosition()
+      for boulder in world.boulders:
+        if world.isDestroyed(boulder):
+          continue
+        let bpos = boulder.getWorldPosition()
+        let dx = cpos.fX - bpos.fX
+        let dy = cpos.fY - bpos.fY
+        let dist = hypot(dx, dy)
+        let shot = boulder.getSize()
+        let scale = boulder.getScale()
+        let radius = 0.5'f32 * shot.fX * scale.fX
+        if dist > CreatureCrushReach + radius:
+          continue
+        let speed = boulder.getSpeed()
+        if speed.fX * dx + speed.fY * dy >
+            CreatureCrushSpeed * max(dist, 1.0'f32):
+          explodeCreature(creature.obj)
+          break
+    dec index
 
 proc spawnPending*() =
   ## Instantiates all creatures recorded by world level parsing.

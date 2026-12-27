@@ -130,14 +130,6 @@ proc heroCrush(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
   result = motion.closing > HoldCrushSpeed and
            mass * motion.closing > CrushMomentum
 
-proc creatureCrush(boulder, creature: ptr orxOBJECT;
-                   normal: orxVECTOR): bool =
-  ## Crush decision for creatures: no holding - any boulder genuinely
-  ## moving onto one pops it into diamonds.
-  let motion = boulderApproach(boulder, creature, normal)
-  result = motion.toward < 0.0 and motion.closing > 0.0 and
-           boulder.getMass() * motion.closing > CrushMomentum
-
 proc processContact(contact: Contact) =
   if gs.phase != phPlaying:
     return
@@ -205,13 +197,10 @@ proc processContact(contact: Contact) =
                                     contact.first, contact.second))
 
   elif pair == {kBoulder, kCreature}:
-    let
-      boulder = pick(firstKind, secondKind, kBoulder,
-                     contact.first, contact.second)
-      creatureObj = pick(firstKind, secondKind, kCreature,
-                         contact.first, contact.second)
-    if creatureCrush(boulder, creatureObj, contact.normal):
-      creatures.explodeCreature(creatureObj)
+    ## Crushing is decided once per frame in creatures.crushCreaturesByBoulders()
+    ## (contacts only fire when two bodies first touch, so a boulder resting
+    ## against a creature that then moves into it would never re-report).
+    discard
 
   elif pair == {kBoulder, kDirt} or pair == {kBoulder, kWall} or
       pair == {kBoulder, kBoulder}:

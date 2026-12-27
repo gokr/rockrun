@@ -63,7 +63,8 @@ type
     boulderSpawnY: float32
     boulderFellBy: float32 ## captured while the boulder is still alive
     spawnedCreature: ptr orxOBJECT
-    explodedGemCount: int
+    explodedGemCount: int ## diamonds from the butterfly explosion
+    fireflyGemCount: int ## diamonds from the firefly explosion (none)
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -84,8 +85,11 @@ const
     TestAction(at: 2.5, kind: taSpawnGem, cx: 14, cy: 2),
     TestAction(at: 3.0, kind: taBoulderFell),
     TestAction(at: 3.0, kind: taScreenshot),
-    TestAction(at: 6.5, kind: taSpawnCreature, config: "Firefly",
+    TestAction(at: 6.5, kind: taSpawnCreature, config: "Butterfly",
                cx: 31, cy: 14),
+    TestAction(at: 6.5, kind: taExplodeCreature),
+    TestAction(at: 6.5, kind: taSpawnCreature, config: "Firefly",
+               cx: 30, cy: 14),
     TestAction(at: 6.5, kind: taExplodeCreature),
     TestAction(at: 8.0, kind: taScreenshot),
     TestAction(at: 8.0, kind: taFakeQuota),
@@ -148,7 +152,9 @@ proc runFinalChecks() =
   testCheck(movement.animSawDig,
     "the dig swing animation never triggered while digging")
   testCheck(test.explodedGemCount == world.SubGrid * world.SubGrid,
-    fmt"creature explosion spawned {test.explodedGemCount} gems")
+    fmt"butterfly explosion spawned {test.explodedGemCount} gems")
+  testCheck(test.fireflyGemCount == 0,
+    fmt"firefly explosion spawned {test.fireflyGemCount} gems (expected none)")
   testCheck(test.completed,
     "player could not complete the cave through the exit")
   var creaturesMoved = false
@@ -416,10 +422,17 @@ proc runTestScript(deltaTime: float32) =
         (if action.config == "Firefly": ckFirefly else: ckButterfly))
     of taExplodeCreature:
       ## Regression: exploding a creature must leave no dangling record
-      ## (a falling boulder once crashed updateCreatures this way).
+      ## (a falling boulder once crashed updateCreatures this way). A
+      ## butterfly bursts into diamonds, a firefly leaves nothing.
       let gemCount = world.gems.len
+      let firefly = test.spawnedCreature != nil and
+                    objectKind(test.spawnedCreature) == "Firefly"
       creatures.explodeCreature(test.spawnedCreature)
-      test.explodedGemCount = world.gems.len - gemCount
+      let spawned = world.gems.len - gemCount
+      if firefly:
+        test.fireflyGemCount = spawned
+      else:
+        test.explodedGemCount = spawned
       testCheck(creatures.creatures.len == 0,
         "creature record still tracked after explosion")
     of taFakeQuota:
@@ -606,6 +619,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
       ui.showSubMessage(
         &"Final score: {gs.score} - press R / Y to retry", 0.0)
       enterPhase(phGameOver)
+    creatures.crushCreaturesByBoulders()
     creatures.updateCreatures(deltaTime)
     if not gs.exitOpen and gs.collected >= gs.needed:
       world.openExit()

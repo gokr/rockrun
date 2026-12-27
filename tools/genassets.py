@@ -301,6 +301,63 @@ def make_hero_strips():
             out.save(os.path.join(OUT_DIR, f"{name}.png"))
 
 
+def make_sfx():
+    """Synthesizes the creature explosion sounds as 16-bit mono WAVs:
+    a low rumbling blast when a firefly pops, and a bright glassy
+    shatter when a butterfly bursts into diamonds."""
+    import wave
+    import struct
+    rnd = random.Random(1234)
+    rate = 22050
+
+    def write(name, samples):
+        frames = bytearray()
+        for value in samples:
+            clamped = max(-1.0, min(1.0, value))
+            frames += struct.pack('<h', int(clamped * 32767))
+        with wave.open(os.path.join(SOUND_DIR, name + ".wav"), 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(frames))
+
+    # Explosion: decaying noise burst plus a falling sub rumble.
+    dur = 0.55
+    n = int(rate * dur)
+    samples = []
+    low = 0.0
+    for i in range(n):
+        t = i / rate
+        env = math.exp(-6.0 * t) * min(1.0, t / 0.005)
+        noise = rnd.uniform(-1.0, 1.0)
+        # one-pole low-pass to take the fizz off the noise
+        low = low + (noise - low) * 0.35
+        rumble = math.sin(2 * math.pi * (90.0 - 70.0 * t / dur) * t)
+        samples.append(env * (0.55 * low + 0.35 * rumble))
+    write("explode", samples)
+
+    # Glass shatter: a handful of fast-decaying high pings, staggered,
+    # each with a little inharmonic partner so it reads as crystal.
+    dur = 0.45
+    n = int(rate * dur)
+    samples = [0.0] * n
+    for k in range(9):
+        start = int(rate * (0.0 + rnd.uniform(0.0, 0.08)))
+        freq = rnd.uniform(1800.0, 5200.0)
+        length = int(rate * rnd.uniform(0.10, 0.28))
+        amp = rnd.uniform(0.16, 0.34)
+        for i in range(length):
+            if start + i >= n:
+                break
+            t = i / rate
+            env = math.exp(-28.0 * t) * min(1.0, t / 0.002)
+            tone = math.sin(2 * math.pi * freq * t)
+            shimmer = 0.4 * math.sin(2 * math.pi * freq * 2.71 * t)
+            samples[start + i] += amp * env * (tone + shimmer) * 0.5
+    write("glass", samples)
+    print("wrote explosion sounds")
+
+
 def make_beeps():
     """Synthesizes the countdown beeps as 16-bit mono WAVs: a short
     880Hz 'beep' and the long 660Hz final 'BEEEEP'."""
@@ -408,4 +465,5 @@ if __name__ == "__main__":
     make_firefly("butterfly", (225, 95, 235), (160, 60, 190), 77)
     make_hero_strips()
     make_beeps()
+    make_sfx()
     print("wrote textures")
