@@ -67,7 +67,13 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Juice** — digging dust bursts, gem sparkles and collection flashes,
   looped glow on an opened exit, thuds when rocks land, clinks when gems do,
   and push feedback when strained against a boulder.
-- **Background music** — an 8-bit dungeon chiptune that loops while you dig.
+- **Start screen and credits** — logo + one card per controller slot with
+  the four crew portraits (Finn, Gus, Ruby, Ottoe); each slot can cycle its
+  miner with its bumpers. `C` / controller `X` opens the credits screen,
+  which carries the Kevin MacLeod / CC-BY 4.0 attribution every track
+  requires.
+- **Music** — a looping track per cave plus a start-screen theme, all by
+  Kevin MacLeod (incompetech.com), CC-BY 4.0 (credited in game).
 - **HUD** — score, required gem quota, countdown timer, lives and cave name,
   rendered by a dedicated screen-aligned viewport sitting on top of the cave.
 - **Lives, time bonus, run restart** — three lives per run (per player),
@@ -103,6 +109,8 @@ zooms out (up to 2.5×) to keep everyone on screen.
 | Retry cave    | R                               | Y                         |
 | Join (lobby)  | any movement key of that player | Start                     |
 | Confirm/start | Enter                           | A                         |
+| Pick miner    | Q/E, `,`/`.`, U/O, pad 7/9      | bumpers (per player)      |
+| Credits       | C                               | X                         |
 | Screenshot    | H                               | LThumb                    |
 | Fullscreen    | F                               | -                         |
 | Quit          | Esc                             | Back                      |

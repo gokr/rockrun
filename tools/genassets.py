@@ -243,38 +243,102 @@ def make_steel():
     return img
 
 
-def make_amoeba(seed):
-    """Amoeba slime: translucent green blob with bubbles and a wet
-    highlight, full bleed so adjoining cells merge into one growth."""
+def periodic_field(size, seed, waves_count=10):
+    """Seamless periodic grayscale field (wraps in both axes): each wave
+    uses integer frequencies, so tiling the result never shows an edge."""
     r = random.Random(seed)
+    waves = []
+    for _ in range(waves_count):
+        kx = r.randint(1, 4)
+        ky = r.randint(1, 4)
+        phase = r.uniform(0.0, 2.0 * math.pi)
+        amp = r.uniform(0.2, 1.0)
+        waves.append((kx, ky, phase, amp))
+    total = sum(w[3] for w in waves)
+    out = Image.new("L", (size, size))
+    px = out.load()
+    tau = 2.0 * math.pi
+    for y in range(size):
+        fy = y / size
+        for x in range(size):
+            fx = x / size
+            v = 0.0
+            for kx, ky, phase, amp in waves:
+                v += amp * math.sin(tau * (kx * fx + ky * fy) + phase)
+            px[x, y] = int(max(0, min(255, 128.0 + 127.0 * v / total)))
+    return out
+
+
+def make_amoeba(seed):
+    """Amoeba slime: a seamless, full-bleed slime texture rendered as a
+    4-frame looping strip (1024x256, 256x256 frames). The pattern tiles
+    in both axes so adjoining slime cells merge into one homogeneous
+    mass (no rounded per-cell border); the frames breathe in brightness
+    and bubble size so the growth visibly pulsates while its physics
+    body stays fixed at one cell."""
     size = SIZE
     s = size / float(LEGACY_SIZE)
-    base = radial_shade(size, (58, 158, 66), strength=0.5,
-                        center=(0.42, 0.36))
-    noise = block_noise(size, 22)
-    base = Image.blend(base, noise, 0.12)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    mask = Image.new("L", (size, size), 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([1, 1, size - 2, size - 2],
-                         radius=int(round(10 * s)), fill=255)
-    img.paste(base, (0, 0), mask)
-    # bubbles of varying size
-    for _ in range(9):
-        x = r.uniform(9 * s, size - 9 * s)
-        y = r.uniform(9 * s, size - 9 * s)
-        rr = r.uniform(2.0 * s, 5.5 * s)
-        d.ellipse([x - rr, y - rr, x + rr, y + rr],
-                  fill=(132, 214, 118, 210), outline=(36, 104, 48, 220),
-                  width=max(1, int(round(s))))
-        d.ellipse([x - rr * 0.5, y - rr * 0.55, x + rr * 0.05, y - rr * 0.05],
-                  fill=(214, 255, 208, 220))
-    # slime highlight
-    d.arc([6 * s, 6 * s, size - 1 - 7 * s, size - 1 - 7 * s], 200, 320,
-          fill=(190, 250, 180, 200), width=max(1, int(round(3 * s))))
-    img.save(os.path.join(OUT_DIR, "amoeba.png"))
-    return img
+    frames = 4
+    strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
+    # One periodic mottling field; reused across frames for continuity.
+    field = periodic_field(size, seed, 12)
+    base_rgb = Image.new("RGB", (size, size), (44, 148, 58))
+    # Blend a two-tone green field: dark moss <-> brighter slime.
+    shade_map = []
+    for i in range(256):
+        t = i / 255.0
+        shade_map.append((int(26 + 68 * t), int(104 + 92 * t), int(42 + 56 * t)))
+    r0, g0, b0 = base_rgb.split()
+    mottled = Image.merge(
+        "RGB",
+        (Image.eval(field, lambda v: min(255, int(26 + 68 * v / 255.0))),
+         Image.eval(field, lambda v: min(255, int(104 + 92 * v / 255.0))),
+         Image.eval(field, lambda v: min(255, int(42 + 56 * v / 255.0)))))
+    # Gentle second-scale hue variation, also periodic.
+    field2 = periodic_field(size, seed + 17, 6)
+    mottled = Image.blend(mottled, Image.merge(
+        "RGB",
+        (Image.eval(field2, lambda v: min(255, int(40 + 50 * v / 255.0))),
+         Image.eval(field2, lambda v: min(255, int(126 + 66 * v / 255.0))),
+         Image.eval(field2, lambda v: min(255, int(54 + 44 * v / 255.0))))), 0.35)
+    brightness = [0.90, 0.98, 1.08, 0.98]
+    bubble_scale = [0.86, 0.95, 1.08, 0.95]
+    for frame in range(frames):
+        # Brightness pulse is applied uniformly so tile boundaries stay
+        # mathematically continuous.
+        factor = brightness[frame]
+        rgb = Image.eval(mottled,
+                         lambda v, f=factor: min(255, int(v * f)))
+        tile = rgb.convert("RGBA")
+        # Bubbles stay well inside the tile so they never cross the seam.
+        # Draw them on a separate layer and alpha-composite: ImageDraw
+        # overwrites alpha instead of blending, which would punch dark
+        # holes into the opaque slime.
+        layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(layer)
+        rng = random.Random(seed * 97 + 13)
+        for _ in range(4):
+            x = rng.uniform(48 * s, size - 48 * s)
+            y = rng.uniform(48 * s, size - 48 * s)
+            rr = rng.uniform(10.0 * s, 20.0 * s)
+            bd.ellipse([x - rr, y - rr, x + rr, y + rr],
+                       fill=(24, 104, 44, 90))
+        for _ in range(11):
+            x = rng.uniform(56 * s, size - 56 * s)
+            y = rng.uniform(56 * s, size - 56 * s)
+            rr = rng.uniform(5.0 * s, 13.0 * s) * bubble_scale[frame]
+            bd.ellipse([x - rr, y - rr, x + rr, y + rr],
+                       fill=(142, 224, 122, 150),
+                       outline=(28, 98, 44, 200),
+                       width=max(1, int(round(2 * s))))
+            bd.ellipse([x - rr * 0.45, y - rr * 0.5,
+                        x + rr * 0.08, y - rr * 0.02],
+                       fill=(222, 255, 214, 210))
+        tile = Image.alpha_composite(tile, layer)
+        tile.putalpha(255)
+        strip.paste(tile, (frame * size, 0), tile)
+    strip.save(os.path.join(OUT_DIR, "amoeba.png"))
+    return strip
 
 
 def make_dirt(seed):
@@ -674,6 +738,30 @@ def make_miners_preview():
     return sheet
 
 
+def make_menu_art():
+    """Derives the start-screen art from the supplied crew/logo assets:
+    four 512x512 crew portraits (crew_finn/gus/ruby/ottoe.png) and a
+    900x300 logo (logo.png), saved in data/texture for the game."""
+    sources = [
+        ("crew_finn.png", "assets/crew/dynamo-ready.png"),
+        ("crew_gus.png", "assets/crew/pit-bull-ready.png"),
+        ("crew_ruby.png", "assets/crew/rookie-ready.png"),
+        ("crew_ottoe.png", "assets/crew/dirt-bot-wave.png"),
+    ]
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    for out_name, rel_src in sources:
+        im = Image.open(os.path.join(root, rel_src)).convert("RGBA")
+        im.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        canvas.paste(im, ((512 - im.width) // 2, (512 - im.height) // 2), im)
+        canvas.save(os.path.join(OUT_DIR, out_name))
+    logo = Image.open(os.path.join(root, "assets/logos/rockrun-mine-sign.png")).convert("RGBA")
+    logo.thumbnail((900, 300), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (900, 300), (0, 0, 0, 0))
+    canvas.paste(logo, ((900 - logo.width) // 2, (300 - logo.height) // 2), logo)
+    canvas.save(os.path.join(OUT_DIR, "logo.png"))
+
+
 def make_icon():
     """512x512 app icon: a boulder with a gem, on a dark cave backdrop."""
     size = 512
@@ -726,6 +814,7 @@ if __name__ == "__main__":
     make_exit()
     make_steel()
     make_amoeba(9)
+    make_menu_art()
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
     # (turns left).
     make_firefly("firefly", (90, 235, 225), (40, 190, 210), 51)

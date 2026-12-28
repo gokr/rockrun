@@ -54,6 +54,11 @@ const
   ThudInterval* = 0.10'f32
   ClinkInterval* = 0.07'f32
   PushInterval* = 0.35'f32
+  ## The four playable miners, in character-slot order. The order matches
+  ## the animation strips / Player..Player4 configs and the crew art
+  ## (Finn = yellow/orange, Gus = red/blue, Ruby = turquoise/orange,
+  ## Ottoe = silver robot).
+  CharacterNames*: array[4, string] = ["FINN", "GUS", "RUBY", "OTTOE"]
 
 type
   Phase* = enum
@@ -86,6 +91,10 @@ type
     timeExpired*: bool ## clock hit zero; alive heroes die once
     runLives*: array[4, int] ## per-hero lives across the whole run
     runDown*: array[4, bool] ## per-hero out-of-lives state
+    joined*: array[4, bool] ## lobby join state (P1 is always joined)
+    character*: array[4, int] ## chosen character index per player slot
+    thudCount*: int ## impacts that actually triggered LandSound (tests)
+    rockRockThudCount*: int ## boulder-on-boulder thuds (tests)
     lastThud*: float32
     lastClink*: float32
     lastPush*: float32
@@ -111,6 +120,12 @@ proc resetRun*() =
   for i in 0 ..< 4:
     gs.runLives[i] = gs.livesStart
     gs.runDown[i] = false
+
+proc resetCharacters*() =
+  ## Default roster: one distinct miner per player slot.
+  for i in 0 ..< 4:
+    gs.character[i] = i
+    gs.joined[i] = i == 0
 
 proc enterPhase*(phase: Phase) =
   ## Enters a phase and initializes its timer.

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Start screen using the supplied crew and logo artwork: logo, four
+  miner cards with portraits, join/ready state, a pulsing start prompt and
+  controls hints. Hidden once a run begins.
+- Per-controller character picker on the start screen: every player slot
+  can cycle between Finn, Gus, Ruby and Ottoe independently of its input
+  bindings (bumpers on the pad; Q/E, comma/period, U/O, numpad 7/9 on the
+  keyboard). Animation sets swap by chosen miner, so controller 2 can play
+  Finn without breaking its input or animation names.
+- Credits screen (C / controller X) listing every Kevin MacLeod track by
+  title plus the CC-BY 4.0 license line, font, art and code credits, as
+  the incompetech FAQ requires for games.
+- More music: one looping Kevin MacLeod track per cave plus a dedicated
+  start-screen track, switched automatically when a cave loads.
+- The amoeba now pulsates and reads as one homogeneous mass: its texture
+  is a seamless, full-bleed 4-frame looping strip (no per-cell border)
+  drawn as `AmoebaAnimSet` at the same 32-unit cell size.
+- Boulder landing sounds fixed: impacts were measured a frame after the
+  Box2D step, when the solver had already zeroed the falling body, so
+  nothing ever exceeded the thud threshold. Speeds are now sampled before
+  the step, and rock-on-rock landings use the pair's closing speed with a
+  shorter throttle and a lower threshold (one-cell drops now thud).
 - Resolution independence from 720p to native 4K on a TV: the logical
   layout is fixed at 1280x720 world units while viewports fill the real
   window/screen, so physics, speeds, collisions and gameplay are identical

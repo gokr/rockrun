@@ -25,6 +25,8 @@ import creatures
 import amoeba
 import movement
 import ui
+import menu
+import music
 import screenshots
 
 const
@@ -42,6 +44,7 @@ type
     taCheckPatrol
     taCheckBlock
     taCheckAmoeba
+    taCheckThud
     taFakeQuota
     taTeleport
     taKillPlayer
@@ -93,9 +96,15 @@ const
   ## creature explosion regression, exit completion into cave 2.
   Scenario: seq[TestAction] = @[
     TestAction(at: 1.0, kind: taSpawnBoulder, cx: 30, cy: 2),
+    # Rock-on-rock thud: one boulder drops onto another that has already
+    # settled on the dirt below. They must NOT be spawned in the same
+    # frame - identical spawn heights fall in parallel and never touch.
+    TestAction(at: 1.0, kind: taSpawnBoulder, cx: 31, cy: 6, config: "pair"),
+    TestAction(at: 1.5, kind: taSpawnBoulder, cx: 31, cy: 2, config: "pair"),
     TestAction(at: 1.2, kind: taMove, dx: 1.0, dy: 0.0, duration: 6.3),
     TestAction(at: 2.5, kind: taSpawnGem, cx: 14, cy: 2),
     TestAction(at: 3.0, kind: taBoulderFell),
+    TestAction(at: 3.0, kind: taCheckThud),
     TestAction(at: 3.0, kind: taScreenshot),
     # No wall on the right here: repeated right turns used to spin in place.
     TestAction(at: 3.1, kind: taSpawnCreature, config: "Butterfly", cx: 12, cy: 12),
@@ -390,31 +399,21 @@ proc reloadLevel() =
       for creature in creatures.creatures:
         test.creatureSpawns.add(creature.obj.getWorldPosition())
     gs.shake = 0.0
+    music.updateMusic()
     showLevelIntro()
-
-var
-  joinedPlayers: array[4, bool]
-
-proc joinActivated(index: int): bool =
-  ## A controller Start press or any movement input of that player
-  ## counts as a join request in the lobby.
-  if hasBeenActivated("JoinP" & $(index + 1)):
-    return true
-  for base in ["MoveLeft", "MoveRight", "MoveUp", "MoveDown"]:
-    if hasBeenActivated(base & "P" & $(index + 1)):
-      return true
-  false
 
 proc startRun() =
   ## Begins the run with the joined players (P1 always in).
-  gs.playerCount = max(1, joinedPlayers.count(true))
+  gs.playerCount = max(1, gs.joined.count(true))
   world.looseSandEnabled = looseSand
   resetRun()
+  menu.hideMenu()
   creatures.clearCreatures()
   if not world.loadWorld(0):
     return
   creatures.spawnPending()
   amoeba.resetAmoeba()
+  music.updateMusic()
   showLevelIntro()
 
 proc completeLevel() =
@@ -535,9 +534,13 @@ proc runTestScript(deltaTime: float32) =
       movement.movementOverride[action.player] = some((action.dx, action.dy))
       test.moveUntil[action.player] = test.time + action.duration
     of taSpawnBoulder:
-      test.boulder = world.spawnBoulderAt(action.cx, action.cy)
-      if test.boulder != nil:
-        test.boulderSpawnY = test.boulder.getWorldPosition().fY
+      let spawned = world.spawnBoulderAt(action.cx, action.cy)
+      # config == "pair" marks secondary rocks used for the rock-on-rock
+      # thud check; test.boulder stays the single measured drop.
+      if action.config != "pair":
+        test.boulder = spawned
+        if test.boulder != nil:
+          test.boulderSpawnY = test.boulder.getWorldPosition().fY
     of taBoulderFell:
       ## Captured while the boulder is still alive: reading the object
       ## after a level reload would dereference a stale pointer.
@@ -619,6 +622,9 @@ proc runTestScript(deltaTime: float32) =
       testCheck(cells > 0, "no amoeba cells left in the cave")
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
+    of taCheckThud:
+      testCheck(gs.rockRockThudCount > 0,
+        "boulder-on-boulder landing made no thud sound")
     of taCheckBlastGems:
       ## The diamonds are one frame old now (queued spawns flushed at
       ## end of the detonation frame): they must really exist.
@@ -757,13 +763,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
 
   case gs.phase
   of phModeSelect:
-    var joined = 1
-    for i in 1 ..< gs.maxPlayers:
-      if not joinedPlayers[i] and joinActivated(i):
-        joinedPlayers[i] = true
-        inc joined
-        ui.showSubMessage(&"PLAYER {i + 1} JOINED ({joined})", 1.5)
-    if hasBeenActivated("Confirm"):
+    if menu.handleLobby(deltaTime):
       startRun()
   of phIntro:
     gs.phaseTimer -= deltaTime
@@ -841,6 +841,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   gs.worldClockTime += deltaTime
   updateCamera(deltaTime)
   ui.updateUi(deltaTime)
+  music.updateMusic()
   when defined(debugHeartbeat):
     inc startupFrames
     if startupFrames mod 120 == 0:
@@ -849,6 +850,12 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
 
   if test.active:
     runTestScript(deltaTime)
+
+  ## Speed snapshot for impact sounds: physics runs after this callback in
+  ## the same clock tick, so this is the last chance to record pre-impact
+  ## velocities (contacts are drained next frame, after the solver has
+  ## already stopped the bodies).
+  contacts.snapshotSpeeds()
 
   ## End of frame: release objects destroyed during it (see
   ## world.destroyObject for why deletion is deferred), then create the
@@ -929,12 +936,14 @@ proc runConfigChecks(): bool =
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
                   "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
-                  "Exit", "DustPuff", "GemSparkle", "AudioSource"]:
+                  "Exit", "DustPuff", "GemSparkle", "AudioSource",
+                  "MenuSystem", "CreditsSystem"]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
       echo "Startup check failed: could not create object ", section
       return false
-    if section notin ["DustPuff", "GemSparkle", "AudioSource"] and
+    if section notin ["DustPuff", "GemSparkle", "AudioSource",
+                      "MenuSystem", "CreditsSystem"] and
         testObject.getWorkingGraphic() == nil:
       echo "Startup check failed: object ", section, " lacks a graphic"
       discard objectDelete(testObject)
@@ -942,16 +951,30 @@ proc runConfigChecks(): bool =
     discard objectDelete(testObject)
 
   when not defined(testNoSoundCheck):
+    # Sound configs are validated by file existence: creating and deleting
+    # a sound in the same tick races miniaudio's async loader thread and
+    # can crash the sound thread (observed in the audio job worker).
     for section in ["DigSound", "PushSound", "LandSound", "ClinkSound",
                     "ExplodeSound", "GlassSound",
                     "CollectSound", "WinSound", "LoseSound",
                     "ExitOpenSound", "BeepSound", "BeepGoSound",
-                    "GameMusic"]:
-      let sound = soundCreateFromConfig(section)
-      if sound == nil:
-        echo "Startup check failed: sound ", section
-        return false
-      discard soundDelete(sound)
+                    "MenuNavigate", "MenuSelect"]:
+      if pushSection(section).isSuccess:
+        let file = $getString("Sound")
+        discard popSection()
+        if not fileExists("data" / "sound" / file):
+          echo "Startup check failed: missing sound file ", file,
+               " for ", section
+          return false
+    for section in ["MenuMusic", "GameMusic", "GameMusic2", "GameMusic3",
+                    "GameMusic4", "GameMusic5"]:
+      if pushSection(section).isSuccess:
+        let file = $getString("Music")
+        discard popSection()
+        if not fileExists("data" / "music" / file):
+          echo "Startup check failed: missing music file ", file,
+               " for ", section
+          return false
 
   if not world.validateLevels():
     return false
@@ -1009,11 +1032,56 @@ proc runConfigChecks(): bool =
            " (texture scale mismatch)"
       return false
 
+  # Start screen/credits visibility and music: each screenshot should
+  # show the start screen in the lobby and the credited tracks must map
+  # to the caves. (The menu objects are created in init() after this
+  # check, so only the config sections are verified here.)
+  # Credits requirement: every used Kevin MacLeod track must have a
+  # CreditsMusicLine text mentioning its title, and the license line must
+  # name CC-BY 4.0 (incompetech FAQ).
+  if pushSection("CreditsSystem").isSuccess:
+    discard popSection()
+  if not hasSection("CreditsLicense") or not hasSection("CreditsTitle"):
+    echo "Startup check failed: credits screen sections missing"
+    return false
+  if pushSection("CreditsLicense").isSuccess:
+    let line = $getString("String")
+    discard popSection()
+    if "Creative Commons" notin line or "Attribution 4.0" notin line:
+      echo "Startup check failed: credits license line incomplete: ", line
+      return false
+  for (musicSection, title) in [
+      ("MenuMusic", "Bit Quest"), ("GameMusic", "8bit Dungeon Level"),
+      ("GameMusic2", "8bit Dungeon Boss"),
+      ("GameMusic3", "Video Dungeon Crawl"), ("GameMusic4", "Bit Shift"),
+      ("GameMusic5", "Pixelland")]:
+    if pushSection(musicSection).isSuccess:
+      let file = $getString("Music")
+      discard popSection()
+      if not fileExists("data" / "music" / file):
+        echo "Startup check failed: missing music file ", file,
+             " for ", musicSection
+        return false
+    # The matching credit line must exist and name the track.
+    var credited = false
+    for i in 1 .. 6:
+      let section = "CreditsMusicLine" & $i
+      if pushSection(section).isSuccess:
+        let text = $getString("String")
+        discard popSection()
+        if title in text and "Kevin MacLeod" in text:
+          credited = true
+    if not credited:
+      echo "Startup check failed: music track ", title,
+           " is not credited on the credits screen"
+      return false
   echo "Rockrun config checks passed"
-  # Creatures flap while flying: their animation set must resolve to the
-  # looping flight animation (an empty name means the AnimationSet was
-  # dropped from the object config and the sprite would sit frozen).
-  for (section, anim) in [("Firefly", "FlyF"), ("Butterfly", "FlyB")]:
+  # Creatures flap while flying and the amoeba must pulse: their animation
+  # set must resolve to the looping animation (an empty name means the
+  # AnimationSet was dropped from the object config and the sprite would
+  # sit frozen).
+  for (section, anim) in [("Firefly", "FlyF"), ("Butterfly", "FlyB"),
+                          ("Amoeba", "Pulse")]:
     let critter = objectCreateFromConfig(section)
     if critter == nil:
       echo "Startup check failed: could not create object ", section
@@ -1023,6 +1091,21 @@ proc runConfigChecks(): bool =
     if current == nil or $current != anim:
       echo "Startup check failed: ", section, " has flight animation '",
            (if current == nil: "" else: $current), "' instead of ", anim
+      return false
+  # Start screen / character roster: all four animation sets must resolve
+  # so any controller slot can pick any miner.
+  for (section, character) in [("PlayerAnimSet", 0), ("PlayerAnimSet2", 1),
+                               ("PlayerAnimSet3", 2), ("PlayerAnimSet4", 3)]:
+    if not hasSection(section):
+      echo "Startup check failed: missing character animation set ", section
+      return false
+    if gs.character.len <= character:
+      echo "Startup check failed: missing character slot ", character
+      return false
+  for section in ["MenuCard1", "MenuCard2", "MenuCard3", "MenuCard4",
+                  "MenuPrompt", "CreditsTitle", "CreditsLicense"]:
+    if not hasSection(section):
+      echo "Startup check failed: start/credits section missing: ", section
       return false
   # Boulders that can be held on the hero's head are decided by mass
   # against HoldMass (game.nim). Assert the configured scales/density
@@ -1094,12 +1177,11 @@ proc init(): orxSTATUS {.cdecl.} =
   if audioObject == nil:
     echo "Could not create the audio source"
     return STATUS_FAILURE
-  if audioObject.addSound("GameMusic").isFailure:
-    echo "Could not start the background music"
+  if not menu.initMenu():
     return STATUS_FAILURE
 
   resetRun()
-  joinedPlayers[0] = true
+  resetCharacters()
   world.looseSandEnabled = looseSand
   if startupTest or startupTestMp:
     gs.playerCount = (if startupTestMp: 2 else: 1)
@@ -1114,11 +1196,11 @@ proc init(): orxSTATUS {.cdecl.} =
   amoeba.resetAmoeba()
   if startupTest or startupTestMp:
     showLevelIntro()
+    music.updateMusic()
   else:
     enterPhase(phModeSelect)
-    ui.showMessage("ROCKRUN - COOP MODE", 0.0)
-    ui.showSubMessage(
-      "1-4 players - move or press Start to join - Enter to play", 0.0)
+    menu.showMenu()
+    music.updateMusic()
 
   if registerContactHandler().isFailure:
     echo "Could not register the physics handler"
@@ -1142,6 +1224,8 @@ proc exit() {.cdecl.} =
   if coreClock != nil:
     discard unregister(coreClock, updateGame, nil)
   discard unregisterContactHandler()
+  music.stopMusic()
+  menu.cleanupMenu()
   echo "Rockrun stopped"
 
 proc bootstrap(): orxSTATUS {.cdecl.} =

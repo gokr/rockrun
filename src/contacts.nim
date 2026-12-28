@@ -5,6 +5,7 @@
 ## recorded here and drained later once per frame.
 import strutils
 import strformat
+import tables
 import norx
 import game
 import world
@@ -30,6 +31,11 @@ type
 
 var
   pendingContacts: seq[Contact]
+  speedBeforeStep: Table[pointer, tuple[x, y: float32]]
+  ## Speeds sampled just before each physics step. Contact events fire
+  ## inside Box2D's step and are drained the next frame, by which time the
+  ## solver has already zeroed a landing body's velocity: without this
+  ## snapshot every landing looks like a gentle settle and no thud plays.
 
 proc physicsEventHandler(event: ptr orxEVENT): orxSTATUS {.cdecl.} =
   ## Queues contact events without touching any bodies.
@@ -77,9 +83,33 @@ proc pick(firstKind, secondKind: ObjKind; wanted: ObjKind;
   ## The object of the wanted kind, whichever side of the pair it is on.
   if firstKind == wanted: first else: second
 
-proc impactSpeed(gameObject: ptr orxOBJECT): float32 =
+proc sampledSpeed(gameObject: ptr orxOBJECT): tuple[x, y: float32] =
+  ## Speed of the object before the step that produced the pending contact
+  ## (falls back to the live speed when there is no sample).
+  let key = cast[pointer](gameObject)
+  if key in speedBeforeStep:
+    return speedBeforeStep[key]
   let speed = gameObject.getSpeed()
-  result = abs(speed.fX) + abs(speed.fY)
+  (speed.fX, speed.fY)
+
+proc impactSpeed(gameObject: ptr orxOBJECT): float32 =
+  let speed = sampledSpeed(gameObject)
+  result = abs(speed.x) + abs(speed.y)
+
+proc snapshotSpeeds*() =
+  ## Records the speed of every dynamic object that can produce an impact
+  ## sound. Call once per frame BEFORE the physics step runs (at the end
+  ## of updateGame, which is registered at NORMAL priority; the physics
+  ## plugin steps at LOWER priority later in the same tick).
+  speedBeforeStep.clear()
+  for boulder in world.boulders:
+    if not world.isDestroyed(boulder):
+      let speed = boulder.getSpeed()
+      speedBeforeStep[cast[pointer](boulder)] = (speed.fX, speed.fY)
+  for gem in world.gems:
+    if not world.isDestroyed(gem):
+      let speed = gem.getSpeed()
+      speedBeforeStep[cast[pointer](gem)] = (speed.fX, speed.fY)
 
 proc killHero(heroObj: ptr orxOBJECT; reason: string) =
   ## Applies a death to the hero touching `heroObj` and plays the death
@@ -174,6 +204,7 @@ proc processContact(contact: Contact) =
     elif impactSpeed(boulder) > ThudMinSpeed and
         gs.worldClockTime - gs.lastThud >= ThudInterval:
       gs.lastThud = gs.worldClockTime
+      gs.thudCount += 1
       spawnBurst("DustPuff", contact.position, 2)
       discard boulder.addSound("LandSound")
 
@@ -203,23 +234,51 @@ proc processContact(contact: Contact) =
     discard
 
   elif pair == {kBoulder, kDirt} or pair == {kBoulder, kWall} or
-      pair == {kBoulder, kBoulder}:
+      (firstKind == kBoulder and secondKind == kBoulder):
     let
       boulder = pick(firstKind, secondKind, kBoulder,
                      contact.first, contact.second)
-      sand = pick(firstKind, secondKind, kDirt,
-                  contact.first, contact.second)
-    if impactSpeed(boulder) > ThudMinSpeed and
-        gs.worldClockTime - gs.lastThud >= ThudInterval:
+      other = pick(firstKind, secondKind, kDirt,
+                   contact.first, contact.second)
+    # A boulder landing on another boulder is the classic Boulder Dash
+    # thud: neither body alone may be moving fast (the lower one can be
+    # at rest), so measure the closing speed of the pair. `other` is the
+    # non-boulder object in the dirt/wall cases.
+    var impact: float32
+    if firstKind == kBoulder and secondKind == kBoulder:
+      let a = sampledSpeed(contact.first)
+      let b = sampledSpeed(contact.second)
+      impact = abs(a.x - b.x) + abs(a.y - b.y)
+    else:
+      impact = impactSpeed(boulder)
+    # Rock-on-rock gets its own shorter throttle: a cluster of boulders
+    # settling together should rattle, not be silent because one thud
+    # consumed a global 100ms window.
+    let
+      rockOnRock = firstKind == kBoulder and secondKind == kBoulder
+      interval =
+        if rockOnRock: ThudInterval * 0.5'f32
+        else: ThudInterval
+      minSpeed =
+        # One-cell free fall under Gravity 1400 reaches ~300 units/s, so
+        # the generic 330 threshold would mute every short rock-on-rock
+        # drop. 180 still ignores gentle resting contacts.
+        if rockOnRock: ThudMinSpeed * 0.55'f32
+        else: ThudMinSpeed
+    if impact > minSpeed and
+        gs.worldClockTime - gs.lastThud >= interval:
       gs.lastThud = gs.worldClockTime
+      gs.thudCount += 1
+      if rockOnRock:
+        gs.rockRockThudCount += 1
       discard boulder.addSound("LandSound")
     # A resting boulder beds into loose (refined) sand: it slowly eats the
     # grain it rests on, dust and all. Coarse blocks never sink.
-    if objectKind(sand).startsWith("SandFine"):
-      world.activateGrainColumn(sand)
+    if objectKind(other).startsWith("SandFine"):
+      world.activateGrainColumn(other)
       if gs.worldClockTime - gs.lastSink >= 0.35:
         gs.lastSink = gs.worldClockTime
-        world.destroySmallSand(sand)
+        world.destroySmallSand(other)
 
   elif pair == {kDiamond, kDirt} or pair == {kDiamond, kWall} or
       pair == {kDiamond, kBoulder} or pair == {kDiamond, kDiamond}:

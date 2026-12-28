@@ -46,6 +46,7 @@ type
     obj*: ptr orxOBJECT
     index*: int
     inputSet*: string
+    character*: int ## chosen miner (0 Finn, 1 Gus, 2 Ruby, 3 Ottoe)
     spawnX*, spawnY*: int
     lives*: int
     deathReason*: string
@@ -721,6 +722,35 @@ proc clearWorld*() =
   players.setLen(0)
   playerSpawns.setLen(0)
 
+proc characterConfig(character: int): string =
+  ## Object config for a miner character: 0 = Player (Finn), 1..3 =
+  ## Player2..4 (Gus, Ruby, Ottoe). Input bindings always come from the
+  ## player slot, never from the chosen miner.
+  if character <= 0: "Player"
+  else: "Player" & $(character + 1)
+
+proc applyCharacter*(index: int): bool =
+  ## Swaps the animation set of an already spawned hero to the miner
+  ## chosen in `gs.character[index]`. Keeps the physics body, scale,
+  ## position and input set untouched (only the sprite strip changes).
+  if index < 0 or index >= players.len:
+    return false
+  var hero = addr players[index]
+  if hero.obj == nil:
+    return false
+  let character = clamp(gs.character[index], 0, 3)
+  hero.character = character
+  let animSet = animSetCreateFromConfig(characterConfig(character).cstring)
+  if animSet == nil:
+    echo "Missing animation set for character ", character
+    return false
+  if setAnimSet(hero.obj, animSet).isFailure:
+    echo "Could not apply character ", character, " to player ", index + 1
+    return false
+  hero.currentAnim = ""
+  hero.digAnimTimer = 0.0
+  result = true
+
 proc spawnPlayers*(): bool =
   ## Instantiates one hero object per joined player (`gs.playerCount`)
   ## using the first spawn points of the level.
@@ -730,9 +760,8 @@ proc spawnPlayers*(): bool =
     return false
   for index in 0 ..< gs.playerCount:
     let spawnPoint = playerSpawns[index]
-    let configName =
-      (if index == 0: "Player" else: "Player" & $(index + 1))
-    let hero = objectCreateFromConfig(configName)
+    let character = clamp(gs.character[index], 0, 3)
+    let hero = objectCreateFromConfig(characterConfig(character))
     if hero == nil:
       echo "Could not create the player"
       return false
@@ -744,6 +773,7 @@ proc spawnPlayers*(): bool =
       obj: hero,
       index: index,
       inputSet: (if index == 0: "P1" else: "P" & $(index + 1)),
+      character: character,
       spawnX: spawnPoint.x,
       spawnY: spawnPoint.y,
       lives: gs.runLives[index],

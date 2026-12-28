@@ -79,10 +79,16 @@ proc updateUi*(deltaTime: float32) =
   lastShownSeconds = shownSeconds
   gs.hudDirty = false
 
-  let playing = gs.phase == phPlaying
-  discard hintObject.enable(gs.phase in {phModeSelect, phPaused})
-  discard scoreObject.enable(not playing)
-  discard levelObject.enable(not playing)
+  let
+    playing = gs.phase == phPlaying
+    inMenu = gs.phase == phModeSelect
+  # The start screen has its own controls line; gameplay HUD widgets are
+  # hidden behind the menu/credits so they never draw over the cards.
+  discard hintObject.enable(gs.phase == phPaused)
+  discard scoreObject.enable(not playing and not inMenu)
+  discard levelObject.enable(not playing and not inMenu)
+  discard diamondsObject.enable(not inMenu)
+  discard timeObject.enable(not inMenu)
   discard scoreObject.setTextString(&"SCORE {gs.score}")
   discard diamondsObject.setTextString(
     &"GEMS {gs.collected}/{gs.needed}")
@@ -91,7 +97,8 @@ proc updateUi*(deltaTime: float32) =
     &"CAVE {gs.levelIndex + 1}: {gs.levelName}")
   for i in 0 ..< playerObjects.len:
     let obj = playerObjects[i]
-    if not playing and i < gs.playerCount and i < world.players.len:
+    if not playing and not inMenu and i < gs.playerCount and
+        i < world.players.len:
       discard obj.enable(true)
       let hero = world.players[i]
       let status =

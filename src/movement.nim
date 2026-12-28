@@ -19,9 +19,16 @@ var
   ## Set when the dig swing animation has been triggered at least once.
 
 proc isPlayerOne(player: Player): bool =
-  ## P1 keeps the classic unsuffixed bindings and animation names; later
-  ## players get their own suffix (P2, P3, P4).
+  ## P1 keeps the classic unsuffixed input bindings; later players get
+  ## their own suffix (P2, P3, P4).
   player.inputSet == "" or player.inputSet == "P1"
+
+proc isDefaultAnim(player: Player): bool =
+  ## Animation names follow the chosen MINER, not the input slot: Finn's
+  ## strip uses Idle/Run/Dig, the other three use the P2/P3/P4 suffix.
+  ## That way controller 2 can play Finn (or anyone) without breaking its
+  ## animation names.
+  player.character <= 0
 
 proc inputName(player: Player; base: string): string =
   ## ORX action name for one hero's input: P1 keeps the classic
@@ -83,11 +90,12 @@ proc playAnim(player: var Player; animName: string) =
     player.currentAnim = animName
     if animName == "Dig":
       animSawDig = true
-    # P2-P4 use per-player animation names (IdleP2, RunP2, DigP2, ...)
-    # because ORX registers animations globally and shared names would
-    # make heroes reuse each other's anims.
+    # Non-Finn miners use per-character animation names (IdleP2,
+    # RunP2, DigP2, ...) because ORX registers animations globally and
+    # shared names would make heroes reuse each other's anims.
     let fullName =
-      (if isPlayerOne(player): animName else: animName & player.inputSet)
+      (if isDefaultAnim(player): animName
+       else: animName & "P" & $(player.character + 1))
     let status = player.obj.setCurrentAnim(fullName.cstring)
     when defined(debugAnim):
       echo "ANIM -> ", animName, " status=", status
