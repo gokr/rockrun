@@ -11,6 +11,7 @@ var
   diamondsObject: ptr orxOBJECT
   timeObject: ptr orxOBJECT
   levelObject: ptr orxOBJECT
+  hintObject: ptr orxOBJECT
   playerObjects: array[4, ptr orxOBJECT]
   messageObject: ptr orxOBJECT
   subMessageObject: ptr orxOBJECT
@@ -23,7 +24,7 @@ proc initUi*(): bool =
   diamondsObject = objectCreateFromConfig("HudDiamonds")
   timeObject = objectCreateFromConfig("HudTime")
   levelObject = objectCreateFromConfig("HudLevel")
-  discard objectCreateFromConfig("HudHint")
+  hintObject = objectCreateFromConfig("HudHint")
   for i in 0 ..< playerObjects.len:
     playerObjects[i] = objectCreateFromConfig("HudPlayer" & $(i + 1))
     if playerObjects[i] == nil:
@@ -32,12 +33,15 @@ proc initUi*(): bool =
   messageObject = objectCreateFromConfig("LevelMessage")
   subMessageObject = objectCreateFromConfig("SubMessage")
   if scoreObject == nil or diamondsObject == nil or timeObject == nil or
-      levelObject == nil or messageObject == nil or
+      levelObject == nil or hintObject == nil or messageObject == nil or
       subMessageObject == nil:
     echo "Could not create the HUD"
     return false
   discard messageObject.enable(false)
   discard subMessageObject.enable(false)
+  # The keyboard hint line is only for the lobby and the pause screen: it
+  # would otherwise sit over the cave while you are playing.
+  discard hintObject.enable(false)
   result = true
 
 proc showMessage*(text: string; duration: float32) =
@@ -75,6 +79,10 @@ proc updateUi*(deltaTime: float32) =
   lastShownSeconds = shownSeconds
   gs.hudDirty = false
 
+  let playing = gs.phase == phPlaying
+  discard hintObject.enable(gs.phase in {phModeSelect, phPaused})
+  discard scoreObject.enable(not playing)
+  discard levelObject.enable(not playing)
   discard scoreObject.setTextString(&"SCORE {gs.score}")
   discard diamondsObject.setTextString(
     &"GEMS {gs.collected}/{gs.needed}")
@@ -83,7 +91,7 @@ proc updateUi*(deltaTime: float32) =
     &"CAVE {gs.levelIndex + 1}: {gs.levelName}")
   for i in 0 ..< playerObjects.len:
     let obj = playerObjects[i]
-    if i < gs.playerCount and i < world.players.len:
+    if not playing and i < gs.playerCount and i < world.players.len:
       discard obj.enable(true)
       let hero = world.players[i]
       let status =

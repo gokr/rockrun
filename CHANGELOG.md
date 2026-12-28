@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Creatures cross open rooms instead of spinning in four-cell loops,
   then follow terrain around corners. Reloading a cave removes old
   creature bodies, and creatures cannot spawn in solid terrain.
+- During play the HUD shows gems and time. Pause brings back the
+  controls, score, cave name and player lives.
 - Creatures collide with each other and never target the same cell
   (previously `CreaturePart CheckMask 0xFF7F` let them pass through
   one another); steering also treats occupied cells as blocked.
