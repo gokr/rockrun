@@ -28,8 +28,8 @@ Source: [Kenney Sokoban](https://kenney.nl/assets/sokoban), licensed under
 ### Miners and site illustrations
 
 `tools/genassets.py` draws the four miners in 24px frames (idle/run/dig:
-2/2/3 frames). `assets/miners.png` previews the strips enlarged. `assets/crew/` and
-`assets/rockrun-arcade.webp` are transparent WebP exports from the supplied
+2/2/3 frames). `assets/miners.png` previews the strips enlarged. `website/assets/crew/` and
+`website/assets/rockrun-arcade.webp` are transparent WebP exports from the supplied
 `Rockrun-Crew-and-Logos.zip`. The chase and jewel adapt Rockrun concept art;
 confirm publication rights separately from the CC0 packs.
 

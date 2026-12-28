@@ -1,4 +1,4 @@
-@font-face{font-family:Bungee;src:url(data/font/bungee.ttf)}
+@font-face{font-family:Bungee;src:url(assets/bungee.ttf)}
 *{box-sizing:border-box}
 body{margin:0;background:#11141c;color:#fff4db;font:18px/1.55 system-ui,sans-serif}
 a,button{color:inherit;text-decoration:none}
