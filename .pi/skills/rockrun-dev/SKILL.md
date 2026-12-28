@@ -112,7 +112,9 @@ race-mode plan in `docs/MULTIPLAYER.md`).
   driven by `gs.joined`/`gs.character`, pulsing prompt. `gs.joined` and
   `gs.character` are the single source of truth (no `joinedPlayers`).
 - Per-slot picker inputs: `PickPrev`/`PickNext` plus P2..P4 variants
-  (bumpers; Q/E, `,`/`.`, U/O, numpad 7/9). Picking also joins the slot.
+  (bumpers; Q/E, `,`/`.`, U/O, `[`/`]` or numpad 7/9). Picking also joins the slot.
+  P4 movement also binds TGFH for laptops without a numpad; fullscreen
+  is F11 and screenshot F12 (F/H were reassigned to P4).
   `world.applyCharacter` swaps the AnimationSet on a live hero.
 - Music (`src/music.nim`): MenuMusic + GameMusic..GameMusic5, one track
   per cave, switched by phase/cave in updateMusic(). All Kevin MacLeod

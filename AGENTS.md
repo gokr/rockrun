@@ -195,7 +195,7 @@ must already exist on itch under that target).
 
 - Lobby is the start screen (`phModeSelect`): `menu.handleLobby` handles
   joins (movement keys or controller Start), the per-slot character
-  picker (bumpers / Q,E / `,`. / U,O / numpad 7,9) and the credits screen
+  picker (bumpers / Q,E / `,`. / U,O / `[`,`]` / numpad 7,9) and the credits screen
   (`C` / controller X). `gs.joined` and `gs.character` are the single
   source of truth. Enter / A starts the run.
 - Co-op: shared diamond quota, any player can finish the cave; per-player

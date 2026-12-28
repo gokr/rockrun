@@ -484,9 +484,41 @@ def miner(slot, action, frame):
              width=5)
         oval((x-4, 40+bob, x, 44+bob), 'white', width=1)
     if slot == 1:
-        d.pieslice(sc(17, 36+bob, 79, 70+bob), 15, 165, fill='#542919')
-    d.arc(sc(39, 49+bob, 56, 59+bob), 5, 170,
-          fill='white' if slot else ink, width=max(1, int(round(3 * k))))
+        # Gus: big bushy beard covering the lower face, with a moustache
+        # and a small mouth so he reads as the bearded miner. It starts
+        # below the eyes so the face stays readable.
+        d.pieslice(sc(14, 50+bob, 82, 90+bob), 0, 180,
+                   fill='#6f5236', outline=ink,
+                   width=max(1, int(round(5 * k))))
+        # lighter beard highlights
+        d.arc(sc(24, 58+bob, 72, 84+bob), 25, 155, fill='#8f7050',
+              width=max(1, int(round(4 * k))))
+        # moustache above the beard edge
+        oval((30, 50+bob, 48, 58+bob), '#5a4029', ink, width=3)
+        oval((48, 50+bob, 66, 58+bob), '#5a4029', ink, width=3)
+        # small mouth inside the beard
+        d.arc(sc(42, 58+bob, 54, 64+bob), 10, 170, fill=ink,
+              width=max(1, int(round(3 * k))))
+    elif slot == 2:
+        # Ruby: long orange hair framing the face with a side ponytail
+        # (the crew art shows her with a big ginger ponytail).
+        hair = '#d95a1e'
+        hair_hi = '#ff8a3c'
+        oval((4, 32+bob, 92, 80+bob), hair, ink, width=5)
+        oval((74, 50+bob, 97, 88+bob), hair, ink, width=5)
+        oval((80, 58+bob, 92, 80+bob), hair_hi, hair, width=3)
+        oval((18, 14+bob, 78, 66+bob), ink if metal else '#ffba81', ink,
+             width=5)
+        oval((6, 36+bob, 22, 72+bob), hair, ink, width=4)
+        oval((74, 36+bob, 90, 72+bob), hair, ink, width=4)
+        oval((9, 42+bob, 17, 62+bob), hair_hi, hair, width=2)
+        oval((78, 42+bob, 86, 62+bob), hair_hi, hair, width=2)
+        for x in (38, 58):
+            oval((x-6, 39+bob, x+5, 54+bob), ink, width=5)
+            oval((x-4, 40+bob, x, 44+bob), 'white', width=1)
+    if slot in {0, 2}:
+        d.arc(sc(39, 49+bob, 56, 59+bob), 5, 170, fill='white',
+              width=max(1, int(round(3 * k))))
     d.pieslice(sc(8, 1+bob, 88, 65+bob), 180, 360, fill=shell, outline=ink,
                width=max(1, int(round(5 * k))))
     d.arc(sc(15, 8+bob, 79, 57+bob), 198, 250, fill='#fff3a9',

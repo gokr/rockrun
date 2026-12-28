@@ -49,7 +49,7 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
   with a physics sphere matching its visual.
 - **Resolution independent** — the logical layout stays 1280×720 world
   units (physics, speeds and collisions never change), while the window
-  can be resized and fullscreen (`F`) uses the monitor's native desktop
+  can be resized and fullscreen (`F11`) uses the monitor's native desktop
   mode (720p through 4K). Textures are authored at 4× density so art and
   the HUD stay crisp on high-DPI displays.
 - **Procedurally generated textures** (`tools/genassets.py`): rocky
@@ -78,7 +78,7 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Lives, time bonus, run restart** — three lives per run (per player),
   score persists across caves, remaining time converts to bonus points on
   completion.
-- **Screenshots** — press `H` (or left-stick press) anytime; PNGs land in
+- **Screenshots** — press `F12` (or left-stick press) anytime; PNGs land in
   `screenshots/`.
 
 ## Multiplayer
@@ -103,15 +103,15 @@ zooms out (up to 2.5×) to keep everyone on screen.
 | P1 move       | WASD                            | controller 1 d-pad/stick  |
 | P2 move       | arrow keys                      | controller 2 d-pad/stick  |
 | P3 move       | IJKL                             | controller 3 d-pad/stick  |
-| P4 move       | numpad 4/6/8/5                   | controller 4 d-pad/stick  |
+| P4 move       | numpad 4/6/8/5 or TGFH           | controller 4 d-pad/stick  |
 | Pause         | Space                           | Start (P1)                |
 | Retry cave    | R                               | Y                         |
 | Join (lobby)  | any movement key of that player | Start                     |
 | Confirm/start | Enter                           | A                         |
-| Pick miner    | Q/E, `,`/`.`, U/O, pad 7/9      | bumpers (per player)      |
+| Pick miner    | Q/E, `,`/`.`, U/O, `[`/`]` or pad 7/9 | bumpers (per player) |
 | Credits       | C                               | X                         |
-| Screenshot    | H                               | LThumb                    |
-| Fullscreen    | F                               | -                         |
+| Screenshot    | F12                             | LThumb                    |
+| Fullscreen    | F11                             | -                         |
 | Quit          | Esc                             | Back                      |
 
 Exit sensor only opens once you mined the required quota of diamonds —

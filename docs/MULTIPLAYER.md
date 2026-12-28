@@ -13,9 +13,10 @@ design as implemented plus the remaining race-mode plan.
   in. A slot can also join by cycling its miner.
 - **Character picker**: each slot cycles Finn / Gus / Ruby / Ottoe
   independently of its input bindings (`gs.character`), via bumpers or
-  Q/E, `,`/`.`, U/O, numpad 7/9. `world.applyCharacter` swaps the
+  Q/E, `,`/`.`, U/O, `[`/`]` (or numpad 7/9). `world.applyCharacter` swaps the
   AnimationSet on a live hero; animation names follow the chosen miner.
-- **Per-player input**: distinct action names per slot
+- **Per-player input**: distinct action names per slot (P4 also binds
+  TGFH so laptops without a numpad can play)
   (`MoveLeftP2` … `MoveDownP4`, `MoveXAxisP2..4`, `MoveYAxisP2..4`) with
   `JOY_*_1..4` bindings. Pause/Restart/Credits/Quit stay global.
 - **Lives and death**: per-player lives persist across the run

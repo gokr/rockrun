@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Laptop-friendly P4 controls: player 4 can move with TGFH (in addition
+  to the numpad) and cycle its miner with `[` / `]` (in addition to
+  numpad 7/9), so a player without a numpad can play and pick Ottoe.
+
+### Changed
+
+- Fullscreen toggle moved to `F11` and screenshots to `F12` (F and H are
+  now P4 movement keys); start-screen hints updated.
+- More recognisable miners: Gus's beard is much larger and bushier with a
+  moustache, and Ruby has long orange hair with a side ponytail.
+
 ## [1.2.0] - 2026-12-28
 
 Resolution independence, start screen with character picker, credits and
