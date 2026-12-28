@@ -18,8 +18,8 @@ embedding_hint: "rockrun nim orx norx box2d boulder dash levels.ini startup test
 Physics-driven Boulder Dash successor: Nim 2.2+ on the Norx wrapper
 (ORX 1.17 + Box2D/LiquidFun). Every boulder, gem, dirt block, wall and
 hero is a Box2D body; game logic listens to contact events and nudges
-heroes. Repos: `~/git/rockrun` (main) and `~/git/rockrun-mp`
-(branch `multiplayer`, local-multiplayer work per `docs/MULTIPLAYER.md`).
+heroes. Repo: `~/git/rockrun`; local co-op is on `main` (design and
+race-mode plan in `docs/MULTIPLAYER.md`).
 
 ## Standard loop (after EVERY change to src/, data/config/, tools/)
 
@@ -62,8 +62,8 @@ heroes. Repos: `~/git/rockrun` (main) and `~/git/rockrun-mp`
 - Static cells (dirt/wall) have full 32px bodies forming a lattice;
   dynamic entities are SMALLER than the cell (hero box 26px, boulder
   r=16, gem 22px) — full-size dynamic bodies wedge into the lattice.
-- Sand is two-tier: 32px blocks silently refine into nine 10.7px
-  blocks (`SubGrid`/`SubBlock` in world.nim) near heroes.
+- Sand is two-tier: 32px blocks silently refine into sixteen 8px grains
+  (`SubGrid = 4`/`SubBlock` in world.nim) near heroes.
 - The hero has `CustomGravity = (0, 0, 0)` (classic BD anti-gravity).
   Digging is proximity-based (`world.digAround`); floors need a
   downward input.
@@ -130,7 +130,7 @@ heroes. Repos: `~/git/rockrun` (main) and `~/git/rockrun-mp`
   touching hero via `playerObj()`/`playerOf()`.
 - Rule: the single-player startup test must stay green after every
   change; a second scripted scenario (`--startup-test-mp`, `nimble
-  test-mp`) covers multiplayer behavior.
+  test_mp`) covers multiplayer behavior.
 
 ## Conventions
 

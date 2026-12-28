@@ -5,112 +5,133 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-28
 
-- Crush rules are now classic Boulder Dash: a boulder only crushes when
-  it lands ON the hero from above. Shoving or rolling the huge boulder
-  into the hero merely pushes - it used to kill whoever touched it, because
-  the weight rule (`mass > HoldMass`) fired for every closing approach
-  regardless of direction. Startup config check asserts both sides.
-- Boulder sounds are actually audible now. Two bugs masked them: the
-  impact threshold (330 units/s) was above the ~255 units/s of a one-cell
-  drop so short falls never triggered, and the contact that fires when a
-  boulder first lands in the cave happens while the cave is still in its
-  intro phase (contacts are ignored then), so nothing was heard. The
-  threshold is 190 (1.5 cells), a boulder landing on the cave floor during
-  play is a regression check, and the thin Kenney land click was replaced
-  with synthesized CC0 samples: a rocky thud for medium boulders, a deeper
-  boom for big/huge ones, and a crystal clink for gems. Music volume is
-  unchanged; impact volumes are raised.
-- Start screen using the supplied crew and logo artwork: logo, four
-  miner cards with portraits, join/ready state, a pulsing start prompt and
-  controls hints. Hidden once a run begins.
-- Per-controller character picker on the start screen: every player slot
-  can cycle between Finn, Gus, Ruby and Ottoe independently of its input
-  bindings (bumpers on the pad; Q/E, comma/period, U/O, numpad 7/9 on the
-  keyboard). Animation sets swap by chosen miner, so controller 2 can play
-  Finn without breaking its input or animation names.
-- Credits screen (C / controller X) listing every Kevin MacLeod track by
-  title plus the CC-BY 4.0 license line, font, art and code credits, as
-  the incompetech FAQ requires for games.
-- More music: one looping Kevin MacLeod track per cave plus a dedicated
-  start-screen track, switched automatically when a cave loads.
-- The amoeba now pulsates and reads as one homogeneous mass: its texture
-  is a seamless, full-bleed 4-frame looping strip (no per-cell border)
-  drawn as `AmoebaAnimSet` at the same 32-unit cell size.
-- Boulder landing sounds fixed: impacts were measured a frame after the
-  Box2D step, when the solver had already zeroed the falling body, so
-  nothing ever exceeded the thud threshold. Speeds are now sampled before
-  the step, and rock-on-rock landings use the pair's closing speed with a
-  shorter throttle and a lower threshold (one-cell drops now thud).
-- Resolution independence from 720p to native 4K on a TV: the logical
-  layout is fixed at 1280x720 world units while viewports fill the real
-  window/screen, so physics, speeds, collisions and gameplay are identical
-  at any resolution. The window is resizable, `F` toggles between the
-  saved window and the monitor's native desktop fullscreen mode (ORX's
-  plain `SetFullScreen` reused the 720p window size), and
-  `--resolution WxH` / `--fullscreen` select it at startup. Textures are
-  regenerated at 4x density (256px tiles, 1024x256 creature strips, 96px
-  miner frames for Finn, Gus, Ruby and Ottoe) with scales and physics
-  boxes compensated so visible world sizes do not change; startup checks
-  assert the viewport/camera layout and every object's world footprint.
-- Crew names unified as Finn, Gus, Ruby and Ottoe across the site and
-  asset gallery (previously Dynamo, Pit Bull, Rookie, Dirt Bot/Otto).
-- Cross-platform distribution scripts (adapted from Tankfeud): Linux
-  AppImage (`makelinux.sh`), Windows zip via a Vagrant VM
-  (`makewindows.sh` + `scripts/*.bat`), macOS app bundle + DMG
-  (`makemac.sh`), and itch.io publishing (`publish.sh` via butler).
-  `config.nims` is now platform-aware (Windows cross build links the
-  bundled orx.dll explicitly).
-- App icon generated into `assets/rockrun.png` and bundled into the
-  Linux AppImage template.
-- Boulder holding actually works: `HoldMass` was 0.3 while the
-  configured boulders weigh 0.50 (pebble), 0.97 (classic), 1.79 (big)
-  and 2.72 (huge), so every rock beyond a pebble crushed the hero on a
-  gentle landing. `HoldMass` is now 2.2 - every boulder except the
-  largest can be held on the head, only `BoulderHuge` crushes. The
-  startup config check asserts the four configured masses against the
-  rule so the threshold can't silently drift again.
-- Fireflies and butterflies flap while they fly: their sprites are now
-  4-frame wing-flap strips (`tools/genassets.py`) played through ORX
-  animation sets (`FireflyAnimSet`/`ButterflyAnimSet`), asserted by the
-  startup config check.
-- Creatures cross open rooms instead of spinning in four-cell loops,
-  then follow terrain around corners. Reloading a cave removes old
-  creature bodies, and creatures cannot spawn in solid terrain.
-- During play the HUD shows gems and time. Pause brings back the
-  controls, score, cave name and player lives.
-- Creatures collide with each other and never target the same cell
-  (previously `CreaturePart CheckMask 0xFF7F` let them pass through
-  one another); steering also treats occupied cells as blocked.
-- Crushing a creature now follows the original Boulder Dash split: a
-  butterfly bursts into diamonds, a firefly explodes to empty space and
-  leaves nothing behind. Previously both produced a 16-diamond burst.
-- Creature crushing is far more sensitive: any boulder that actually
-  moves into a creature pops it, from any direction (previously only a
-  boulder falling onto a creature at close to full speed, via momentum,
-  registered). A per-frame proximity test in
-  `creatures.crushCreaturesByBoulders()` replaces the contact-only
-  check, which never re-fired for a resting boulder.
-- New synthesized creature sounds: a low blast when a firefly pops
-  (`ExplodeSound`) and a glassy shatter when a butterfly bursts into
-  diamonds (`GlassSound`), both generated by `tools/genassets.py`.
-- New cave elements from the original Boulder Dash: **steel walls**
-  (`W` in level data, riveted blue-grey plate) are solid and immune to
-  explosions; **brick walls** (`#`) block everything too but a creature's
-  3x3 blast wrecks them; **amoeba** (`a`, green slime) grows one cell per
-  tick into empty space and dirt at the original's probabilities (slow
-  for the first 40s, then the classically feared 25%/tick runaway), turns
-  into diamonds when it is enclosed and into boulders once it exceeds 200
-  cells. Cave borders are now steel so blasts can never breach the cave.
-- Creature explosions now follow the original's 3x3 blast: every cell
-  around the creature is wrecked (bricks, sand and amoeba all go, steel
-  survives), leaving a diamond per cell for a butterfly and empty space
-  for a firefly. Body replacements are queued for the next frame so
-  nothing spawns inside a body that is only deleted at end of frame.
-- Level generator (`tools/genlevels.py`) scatters steel blocks, brick
-  runs and amoeba blobs into all five caves, and validates that cave
-  borders are steel and every amoeba cell has room to grow.
+Resolution independence, start screen with character picker, credits and
+per-cave music, more cave elements, and a batch of creature, boulder and
+sound fixes.
+
+### Added
+
+- **Start screen** using the supplied crew and logo artwork: logo, one
+  card per controller slot with the four miner portraits (Finn, Gus,
+  Ruby, Ottoe), join/ready state, a pulsing start prompt and control
+  hints. Hidden once a run begins; gameplay HUD widgets hide behind it.
+- **Per-controller character picker** on the start screen: every player
+  slot cycles between the four miners independently of its input bindings
+  (bumpers on the pad; Q/E, `,`/`.`, U/O, numpad 7/9 on the keyboard).
+  Animation sets follow the chosen miner, so controller 2 can play Finn
+  without breaking its inputs or animation names.
+- **Credits screen** (`C` / controller `X`) listing every Kevin MacLeod
+  track by its title and author plus the CC-BY 4.0 license line, per the
+  incompetech FAQ, alongside art, font and code credits.
+- **More music**: one looping Kevin MacLeod track per cave plus a
+  dedicated start-screen theme, switched automatically by phase/cave
+  (`src/music.nim`).
+- **Resolution independence** from 720p to native 4K: the logical layout
+  stays 1280x720 world units while viewports fill the real window/screen,
+  so physics, speeds and collisions never change. The window is
+  resizable, `F` toggles between the saved window and the monitor's
+  native desktop fullscreen mode, and `--resolution WxH` / `--fullscreen`
+  select it at startup.
+- **High-density artwork** regenerated at 4x (256px tiles, 1024x256
+  creature and amoeba strips, 96x96 miner frames for all four heroes) with
+  object scales and physics boxes compensated so visible world sizes stay
+  identical. Startup checks assert the viewport/camera layout and every
+  object's world footprint.
+- **Amoeba pulsating slime strip**: seamless full-bleed 4-frame looping
+  texture (periodic fields wrapping in both axes) drawn through
+  `AmoebaAnimSet` at the same 32-unit cell, so adjoining cells merge into
+  one homogeneous mass.
+- **Steel walls** (`W`, solid and immune to blasts) and **brick walls**
+  (`#`, wreckable by creature blasts); cave borders are steel.
+- **Amoeba** (`a`): classic growing slime that spreads into empty space
+  and dirt, turns into diamonds when enclosed and into boulders past 200
+  cells.
+- **Creature explosions**: classic 3x3 blast; a butterfly bursts into a
+  diamond per cell, a firefly leaves empty space.
+- **Firefly/butterfly flight animation**: 4-frame wing-flap strips
+  (`FireflyAnimSet`/`ButterflyAnimSet`).
+- **Synthesized creature sounds**: firefly blast (`ExplodeSound`) and
+  glassy butterfly shatter (`GlassSound`), generated by
+  `tools/genassets.py`.
+- **Rocky boulder impact samples** (CC0, deterministic, from
+  `tools/genassets.py`): three medium-thud variations (`rock_land*.wav`)
+  cycled for pebbles/classic boulders, a deeper boom (`rock_heavy.wav`)
+  for big/huge boulders, and a crystal clink for gems. Replaces the thin
+  Kenney land click.
+- **Cross-platform distribution** (adapted from Tankfeud): Linux AppImage
+  (`makelinux.sh`), Windows zip via a Vagrant VM (`makewindows.sh` +
+  `scripts/*.bat`), macOS app bundle + DMG (`makemac.sh`), itch.io
+  publishing (`publish.sh` via `butler`). Platform-aware `config.nims`.
+- **App icon** generated into `assets/rockrun.png`.
+- **Crew and logo artwork** under `assets/crew` and `assets/logos`, with
+  a preview gallery (`assets/index.html`) and a standalone website
+  (`website/`).
+
+### Changed
+
+- **Crush rules match classic Boulder Dash**: a boulder only crushes when
+  it comes down onto the hero from above; shoving or rolling it into you
+  from the side merely pushes. Fast landings are judged by momentum
+  (mass x closing speed), slow settlements by weight (`HoldMass = 2.2`:
+  every boulder except `BoulderHuge` can be held on the head).
+- **Creator steering** follows the original BD rule: go straight while
+  the cell ahead is free, turn only when blocked, plus corner checks so
+  creatures cross open rooms and follow terrain instead of looping in
+  four-cell orbits. Creatures collide with each other and never target
+  the same cell; spawning inside solid terrain is rejected;
+  creatures are dazed for a beat when the sand hiding them is dug away;
+  reloading a cave destroys old creature bodies.
+- **Creature crushing** is far more sensitive: any boulder that actually
+  moves into a creature pops it, from any direction.
+- **Boulder density 5 -> 12**: the normal boulder outweighs the player
+  (~1.9x); pebbles stay pushable, medium rocks cannot be lifted and
+  big/huge ones are effectively immovable.
+- **Boulder holding actually works** (previously `HoldMass` was 0.3, so
+  every rock beyond a pebble crushed on a gentle landing).
+- **HUD**: gems and time stay visible during play; pause restores score,
+  cave name and player lives; HUD renders through the dedicated
+  `HudViewport` camera-space layer.
+- **Death sequence**: red viewport flash, cause message naming the
+  fallen player, blinking corpse; respawn picks the nearest free cell.
+- **Round-start countdown**: 3-2-1 beeps and a long GO beep.
+- **Digging no longer awards score** (diamonds and time bonus only).
+- **Hero animation names are per miner** (`Idle`/`Run`/`Dig`, and
+  `IdleP2..4` for Gus/Ruby/Ottoe), fixing shared-name frame collisions.
+- **Crew names unified** as Finn, Gus, Ruby and Ottoe across the game,
+  site and asset gallery.
+- **Cave generation** scatters steel blocks, brick runs and amoeba blobs
+  into all five caves and validates steel borders, blast-resistant
+  layout, creature placement and amoeba growth room.
+
+### Fixed
+
+- **Huge boulder side-touch kill**: the weight crush rule fired for any
+  closing approach regardless of direction, so nudging the huge boulder
+  killed the hero who touched it. Only a boulder landing from above can
+  crush now; startup config check asserts both sides.
+- **Silent boulder landings**: impact speeds were measured a frame after
+  the Box2D step (the solver had already zeroed falling bodies), the
+  threshold (330 units/s) was above a one-cell drop's ~255 units/s, and
+  the opening cave's boulder lands during the intro phase where contacts
+  are ignored. Speeds are snapshotted before the step, the threshold is
+  190, rock-on-rock uses the pair's closing speed with its own throttle,
+  and the startup test drops a rock during play to assert the thud.
+- Huge and big boulder impacts now play a heavier sample than pebbles.
+- Wall objects leaked across level reloads; teardown validates ORX
+  structure pointers and defers destruction to end of frame.
+- Hero animation frame/section name collisions produced wrong frames.
+- Respawn no longer places the player on a teammate's cell.
+- Fine-sand bookkeeping reworked into a flat grain list with per-cell
+  counts; destruction guards against same-frame double frees.
+- Creature steering never stalls (stuck detection, blocked-target
+  re-steering, 11px body) and startup test asserts cave-2 travel.
+- Boulders scale jitter removed so adjacent rocks touch.
+- Dig dust bursts halved; the dig swing animation plays every other dig
+  with a visible pickaxe.
+- Startup sound checks validate config/files instead of creating and
+  deleting sounds in the same tick (which races miniaudio's loader).
 
 ## [1.1.0] - 2026-08-16
 
@@ -121,60 +142,34 @@ Local co-op multiplayer.
 - Local co-op for 1-4 players: lobby join (movement keys or controller
   Start), per-player lives with respawn + invulnerability, shared diamond
   quota, group camera with zoom-out, `--startup-test-mp` scenario.
+- Multiplayer plan document (`docs/MULTIPLAYER.md`), race mode future.
 
 ### Changed
 
 - The single hero is now a `Player` record in `world.players` (physics
   object, spawn point, input set, animation state per player).
+- Multi-spawn levels (`@`/`2`/`3`/`4`) and per-player input bindings
+  (`MoveLeftP2..4` etc. for arrows/IJKL/numpad and controllers 2-4).
 - Object destruction is deferred to end of frame (`flushDestroyed`) so
   newly created objects can never alias same-frame destroyed addresses;
-  `destroyObject` validates ORX structure pointers and scrubs stale
-  entries instead of crashing, the teardown pass is deduplicated, and
-  fine sand grains are explicitly destroyed on level reload.
-- Heroes collide with each other again; `Confirm` bound to KEY_ENTER (the
-  ORX key name, KEY_RETURN was dead).
-- HUD renders through a dedicated camera-space viewport (HudViewport) so
-  text always draws on top; per-player lives lines replace the single
-  LIVES counter; hero animation strips use one character consistently.
+  `destroyObject` validates ORX structure pointers (GUID check) and
+  scrubs stale entries instead of crashing, the teardown pass is
+  deduplicated, and fine sand grains are explicitly destroyed on reload.
+- Heroes collide with each other again (`PlayerPart CheckMask 0xFFFF`);
+  `Confirm` bound to `KEY_ENTER` (the ORX key name, `KEY_RETURN` was dead).
+- HUD renders through a dedicated camera-space viewport (`HudViewport`)
+  so text always draws on top; per-player lives lines replace the single
+  LIVES counter.
 - Creatures pressed against sand are dazed: when the blocking sand is
   dug away they take a beat to wake up (no movement, no kills), so
-  digging into a hidden firefly gives you a reaction window instead of
-  an instant death - classic BD behavior.
+  digging into a hidden firefly gives a reaction window instead of
+  instant death.
+- Camera never zooms past the cave bounds.
 
-### Changed
+### Fixed
 
-- Clearer death sequence: the viewport flashes red, a center message
-  names the fallen player and cause ("P2 - CRUSHED BY A BOULDER") with
-  their remaining lives, and the corpse blinks at ~10Hz until it
-  respawns.
-- Round-start countdown: after the cave intro, 3-2-1 beeps
-  (synthesized WAVs) and a long final beep with GO! before play starts.
-- Creature steering now matches the original Boulder Dash rule: go
-  straight while the cell ahead is free, turn right (firefly, clockwise
-  wall patrol) or left (butterfly) only when blocked. Previously the
-  turn was preferred over straight, which made creatures zigzag across
-  wide shafts and orbit in small squares in open halls instead of
-  following the walls.
-- Boulder crush is now momentum-based (mass x fall speed) instead of
-  plain speed: a huge boulder crushes from a small drop, a pebble needs
-  a long fall - size now matters for "brutal" rocks.
-- Boulder holding: a boulder settling onto the hero slowly (dug out
-  from underneath, closing below 250 px/s) is supported, and the crush
-  decision is by weight - pebbles and classic boulders can be held on
-  the head, big/huge crush even from a gentle landing. Fast arrivals
-  are impacts judged by momentum as before.
-- Boulder density 5 -> 12: the normal boulder outweighs the player
-  (~1.9x), so pebbles stay pushable but medium rocks can't be lifted
-  and big/huge ones are effectively immovable.
-- Digging no longer awards score (diamonds and time bonus only).
-- Respawn picks the nearest free cell: respawning on top of a teammate
-  made the sprites overlap, which looked like the wrong player color.
-- Players 2-4 now use their own colored sprite strips (green/blue/brown
-  palette variants cut from the Kenney sheet) instead of a Color tint -
-  each hero is visibly distinct without relying on ORX color
-  multiplication.
-- Countdown beats are all equal (0.5s); the first beat used to be 1.5s
-  and the "3" text vanished mid-beat, leaving a blank pause.
+- FX color takeover on hero respawn (`COMPONENT` colorspace).
+- Lobby start on `KEY_ENTER`; P2 contact rules and heavier gravity.
 
 ## [1.0.0] - 2026-08-16
 
@@ -187,9 +182,9 @@ First stable release.
   Descent stays a simple tutorial. Five caves in total.
 - New huge boulder size ('R', ~54px) that crushes harder and can jam
   tunnels; generator and parser support it.
-- Loose sand: refined 8px grains are static by default, and a resting
-  boulder now slowly beds into loose sand, eating the grain it rests on
-  (dust + creak) - simulated, always on.
+- Loose sand: refined grains are static by default, and a resting boulder
+  slowly beds into loose sand, eating the grain it rests on (dust +
+  creak) - simulated, always on.
 - `--sand` opt-in: boulder-pressed grains turn dynamic and give way in a
   wedge below plus the column above the contact, capped at 300 loose
   grains so collapse cascades stay bounded.
@@ -207,6 +202,8 @@ First stable release.
   for thick strokes; HUD renders through its own viewport so text always
   sits on top of the world.
 - HUD text scales, positions and colors tuned for readability.
+- 60Hz simulation clock (`MainClockFrequency = 60`) so heavy caves no
+  longer run in slow motion below display refresh rate.
 
 ### Fixed
 
@@ -360,6 +357,6 @@ First working release.
   capture for visual review.
 - Debug build linked against liborxd, release task linked against liborx.
 
-[Unreleased]: https://github.com/gokr/rockrun/compare/v1.1.0...HEAD
+[1.2.0]: https://github.com/gokr/rockrun/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/gokr/rockrun/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gokr/rockrun/releases/tag/v1.0.0

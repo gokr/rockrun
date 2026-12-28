@@ -569,7 +569,10 @@ def make_sfx():
 def make_rock_sounds():
     """Synthesizes heavy rocky impact sounds as 16-bit mono WAVs (CC0,
     deterministic):
-    - rock_land.wav: medium boulder landing (low thump + rubble grit)
+    - rock_land.wav, rock_land2.wav, rock_land3.wav: three variations of
+      medium boulder landings (low thump + rubble grit, different pitch,
+      duration, noise balance) so frequent mid-sized rocks do not repeat
+      the same sample
     - rock_heavy.wav: huge/big boulder impact (deeper boom, longer tail)
     - crystal_clink.wav: bright glassy clink for diamond contacts
     Replaces the Kenney land.ogg click, which was too thin to read as a
@@ -622,8 +625,11 @@ def make_rock_sounds():
             samples.append(v)
         return samples
 
-    # Medium boulder landing: audible thump with grit.
+    # Medium boulder landings: three audible thumps with grit, varied in
+    # pitch, length and noise balance to avoid a machine-gun repetition.
     write("rock_land", thud(0.34, 120.0, 58.0, 0.30, 0.85, 0.55))
+    write("rock_land2", thud(0.28, 146.0, 70.0, 0.24, 0.95, 0.72))
+    write("rock_land3", thud(0.40, 103.0, 47.0, 0.38, 0.72, 0.44))
     # Heavy (big/huge) impact: deeper and longer.
     write("rock_heavy", thud(0.62, 78.0, 34.0, 0.55, 1.15, 0.70))
 

@@ -1,9 +1,9 @@
 ## World management for Rockrun: level parsing, spawning, digging,
 ## collecting, and destruction of ORX objects with physics bodies.
 ##
-## Sand uses two-tier subdivision: caves start as 32px blocks textured
-## identically to four 16px blocks (Repeat 2x2), and blocks near the
-## player are swapped for four small blocks - invisible visually, but much
+## Sand uses two-tier subdivision: caves start as 32px blocks (seamless
+## Repeat 4x4 texture), and blocks near the player are swapped for
+## sixteen 8px grains (`SubGrid = 4`) - invisible visually, but much
 ## cheaper than keeping the whole cave fine-grained.
 import sets
 import norx

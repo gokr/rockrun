@@ -182,9 +182,14 @@ proc heroCrushTest*(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
 
 proc boulderImpactSound(boulder: ptr orxOBJECT): string =
   ## Big and huge boulders get the deeper, longer impact sample; pebbles
-  ## and classic boulders the medium thud.
+  ## and classic boulders cycle through three medium thud variations so
+  ## frequent rocks do not repeat the same sample.
   if boulder.getMass() > 1.5'f32: "HeavyLandSound"
-  else: "LandSound"
+  else:
+    case gs.thudCount mod 3
+    of 0: "LandSound"
+    of 1: "LandSound2"
+    else: "LandSound3"
 
 proc processContact(contact: Contact) =
   if gs.phase != phPlaying:

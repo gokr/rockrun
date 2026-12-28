@@ -970,8 +970,8 @@ proc runConfigChecks(): bool =
     # Sound configs are validated by file existence: creating and deleting
     # a sound in the same tick races miniaudio's async loader thread and
     # can crash the sound thread (observed in the audio job worker).
-    for section in ["DigSound", "PushSound", "LandSound", "HeavyLandSound",
-                    "ClinkSound",
+    for section in ["DigSound", "PushSound", "LandSound", "LandSound2",
+                    "LandSound3", "HeavyLandSound", "ClinkSound",
                     "ExplodeSound", "GlassSound",
                     "CollectSound", "WinSound", "LoseSound",
                     "ExitOpenSound", "BeepSound", "BeepGoSound",
