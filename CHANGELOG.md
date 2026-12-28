@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fullscreen toggle moved to `F11` and screenshots to `F12` (F and H are
   now P4 movement keys); start-screen hints updated.
-- More recognisable miners: Gus's beard is much larger and bushier with a
-  moustache, and Ruby has long orange hair with a side ponytail.
+- More recognisable miners: Gus gets a bushy chin beard with a moustache,
+  Ruby has long ginger hair with a side ponytail, eyelashes, rosy cheeks
+  and lips, and Ottoe's robot face is silver with a glowing cyan eye pair,
+  grille mouth and cheek rivets instead of a black face.
 
 ## [1.2.0] - 2026-12-28
 

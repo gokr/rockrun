@@ -449,6 +449,7 @@ def miner(slot, action, frame):
         ('#e3edf8', '#77889e', '#ffb522'),
     ][slot]
     ink = '#161424'
+    metal = slot == 3
     ss = MINER_SUPERSAMPLE
     size = MINER_SIZE * ss
     k = size / 96.0            # layout units were authored on a 96 grid
@@ -462,72 +463,123 @@ def miner(slot, action, frame):
         d.ellipse(sc(*box), fill=color, outline=edge,
                   width=max(1, int(round(width * k))))
 
+    def line(points, color, width=4):
+        d.line(sc(*[c for pt in points for c in pt]), fill=color,
+               width=max(1, int(round(width * k))),
+               joint="curve")
+
     stride = (1 if frame else -1) if action == 'run' else 0
     bob = (frame % 2) * (5 if stride else 3)
+
+    # --- body -----------------------------------------------------------
+    boot_rgb = '#5f6878' if metal else '#634039'
+    glove_rgb = '#a2adbc' if metal else '#ad592d'
     for side in (-1, 1):
         x = 48 + side * (14 + stride * 6)
         y = 76 - max(0, stride * side * 7)
-        oval((x-15, y, x+15, y+18), '#634039', ink)
+        oval((x-15, y, x+15, y+18), boot_rgb, ink)
     oval((20, 45, 76, 86), suit, ink)
     d.rectangle(sc(25, 72, 71, 79), fill=ink)
     d.rectangle(sc(42, 71, 54, 80), fill='#ffc845')
+
+    hair = '#c9551a'
+    hair_hi = '#f08a3c'
+
+    # Ruby's hair goes behind the head and shoulders so she reads as a
+    # girl from the silhouette alone: a broad mass down both sides plus a
+    # side ponytail sweeping out to the right (the crew art's ginger
+    # ponytail).
+    if slot == 2:
+        oval((8, 34 + bob, 88, 84 + bob), hair, ink, width=5)
+        oval((74, 40 + bob, 97, 78 + bob), hair, ink, width=5)
+        oval((80, 48 + bob, 92, 74 + bob), hair_hi, hair, width=3)
+        oval((6, 52 + bob, 26, 82 + bob), hair, ink, width=5)
+        oval((70, 52 + bob, 90, 82 + bob), hair, ink, width=5)
+
     for side in (-1, 1):
         x = 48 + side * 31
         y = 66 + stride * side * 9
-        oval((x-13, y-12, x+13, y+12), '#ad592d', ink)
+        oval((x-13, y-12, x+13, y+12), glove_rgb, ink)
 
-    # Helmet, face, gloves and lamp have separate dark silhouettes.
-    metal = slot == 3
-    oval((10, 10+bob, 86, 66+bob), ink if metal else '#ffba81', ink)
-    for x in (34, 62):
-        oval((x-6, 39+bob, x+5, 54+bob), '#2aeaff' if metal else ink,
-             width=5)
-        oval((x-4, 40+bob, x, 44+bob), 'white', width=1)
+    # --- head -----------------------------------------------------------
+    face_rgb = '#c9d5e4' if metal else '#ffba81'
+    oval((12, 12 + bob, 84, 68 + bob), face_rgb, ink, width=5)
+
+    # Gus: big bushy beard hanging from the cheeks past the chin, with a
+    # moustache. It starts below the eyes (y=48) so the face stays
+    # readable, and is drawn before the eyes/mouth.
     if slot == 1:
-        # Gus: big bushy beard covering the lower face, with a moustache
-        # and a small mouth so he reads as the bearded miner. It starts
-        # below the eyes so the face stays readable.
-        d.pieslice(sc(14, 50+bob, 82, 90+bob), 0, 180,
-                   fill='#6f5236', outline=ink,
-                   width=max(1, int(round(5 * k))))
-        # lighter beard highlights
-        d.arc(sc(24, 58+bob, 72, 84+bob), 25, 155, fill='#8f7050',
-              width=max(1, int(round(4 * k))))
-        # moustache above the beard edge
-        oval((30, 50+bob, 48, 58+bob), '#5a4029', ink, width=3)
-        oval((48, 50+bob, 66, 58+bob), '#5a4029', ink, width=3)
-        # small mouth inside the beard
-        d.arc(sc(42, 58+bob, 54, 64+bob), 10, 170, fill=ink,
+        # chin beard: a tapered mass on the lower face only, so the blue
+        # suit and the arm line stay visible under it
+        oval((22, 50 + bob, 74, 78 + bob), '#7a5230', ink, width=5)
+        oval((30, 56 + bob, 66, 74 + bob), '#a06f42', '#7a5230', width=3)
+        # stray beard tufts
+        line([(32, 66 + bob), (30, 74 + bob)], '#5d3c20', width=4)
+        line([(64, 66 + bob), (66, 74 + bob)], '#5d3c20', width=4)
+        line([(48, 68 + bob), (48, 76 + bob)], '#5d3c20', width=4)
+        # moustache lobes tucked under the nose, clear of the eyes
+        oval((33, 51 + bob, 48, 58 + bob), '#5d3c20', ink, width=3)
+        oval((48, 51 + bob, 63, 58 + bob), '#5d3c20', ink, width=3)
+
+    # Ruby: fresh locks over the cheeks framing the face, so the hair
+    # shows at the front too, and a fringe under the brim.
+    if slot == 2:
+        oval((8, 36 + bob, 24, 74 + bob), hair, ink, width=4)
+        oval((72, 36 + bob, 88, 74 + bob), hair, ink, width=4)
+        oval((11, 42 + bob, 19, 64 + bob), hair_hi, hair, width=2)
+        oval((75, 42 + bob, 83, 64 + bob), hair_hi, hair, width=2)
+        d.pieslice(sc(20, 24 + bob, 76, 42 + bob), 0, 180, fill=hair,
+                   outline=ink, width=max(1, int(round(3 * k))))
+
+    # eyes ---------------------------------------------------------------
+    eye_centers = (36, 60)
+    for x in eye_centers:
+        if metal:
+            # glowing cyan robot eyes inside a dark socket ring
+            oval((x-7, 38 + bob, x+7, 53 + bob), ink, width=4)
+            oval((x-5, 40 + bob, x+5, 51 + bob), '#2aeaff', width=3)
+            oval((x-3, 41 + bob, x, 44 + bob), 'white', width=1)
+        elif slot == 2:
+            oval((x-6, 39 + bob, x+6, 52 + bob), ink, width=5)
+            oval((x-4, 40 + bob, x+3, 46 + bob), 'white', width=1)
+            side = -1 if x < 48 else 1
+            line([(x + side * 6, 41 + bob), (x + side * 10, 37 + bob)],
+                 ink, width=3)
+            line([(x + side * 6, 44 + bob), (x + side * 11, 42 + bob)],
+                 ink, width=3)
+        else:
+            oval((x-6, 39 + bob, x+6, 52 + bob), ink, width=5)
+            oval((x-4, 40 + bob, x+2, 45 + bob), 'white', width=1)
+
+    # mouth / cheeks -----------------------------------------------------
+    if slot == 0:
+        d.arc(sc(39, 52 + bob, 57, 63 + bob), 10, 170, fill='white',
               width=max(1, int(round(3 * k))))
     elif slot == 2:
-        # Ruby: long orange hair framing the face with a side ponytail
-        # (the crew art shows her with a big ginger ponytail).
-        hair = '#d95a1e'
-        hair_hi = '#ff8a3c'
-        oval((4, 32+bob, 92, 80+bob), hair, ink, width=5)
-        oval((74, 50+bob, 97, 88+bob), hair, ink, width=5)
-        oval((80, 58+bob, 92, 80+bob), hair_hi, hair, width=3)
-        oval((18, 14+bob, 78, 66+bob), ink if metal else '#ffba81', ink,
-             width=5)
-        oval((6, 36+bob, 22, 72+bob), hair, ink, width=4)
-        oval((74, 36+bob, 90, 72+bob), hair, ink, width=4)
-        oval((9, 42+bob, 17, 62+bob), hair_hi, hair, width=2)
-        oval((78, 42+bob, 86, 62+bob), hair_hi, hair, width=2)
-        for x in (38, 58):
-            oval((x-6, 39+bob, x+5, 54+bob), ink, width=5)
-            oval((x-4, 40+bob, x, 44+bob), 'white', width=1)
-    if slot in {0, 2}:
-        d.arc(sc(39, 49+bob, 56, 59+bob), 5, 170, fill='white',
-              width=max(1, int(round(3 * k))))
-    d.pieslice(sc(8, 1+bob, 88, 65+bob), 180, 360, fill=shell, outline=ink,
+        # smiling pink lips + rosy cheeks make Ruby read as a girl
+        oval((42, 54 + bob, 54, 63 + bob), '#e8556e', '#a02238', width=3)
+        oval((26, 50 + bob, 34, 56 + bob), '#ff9aa2', width=1)
+        oval((62, 50 + bob, 70, 56 + bob), '#ff9aa2', width=1)
+        d.arc(sc(43, 55 + bob, 53, 62 + bob), 20, 160, fill='white',
+              width=max(1, int(round(2 * k))))
+    elif metal:
+        # robot speaker grille mouth and small cheek rivets
+        for gx in (42, 48, 54):
+            d.rectangle(sc(gx - 1.5, 56 + bob, gx + 1.5, 63 + bob),
+                        fill=ink)
+        oval((22, 52 + bob, 27, 57 + bob), '#7d8b9e', width=2)
+        oval((69, 52 + bob, 74, 57 + bob), '#7d8b9e', width=2)
+
+    # --- helmet ---------------------------------------------------------
+    d.pieslice(sc(8, 1 + bob, 88, 65 + bob), 180, 360, fill=shell, outline=ink,
                width=max(1, int(round(5 * k))))
-    d.arc(sc(15, 8+bob, 79, 57+bob), 198, 250, fill='#fff3a9',
+    d.arc(sc(15, 8 + bob, 79, 57 + bob), 198, 250, fill='#fff3a9',
           width=max(1, int(round(5 * k))))
-    d.rounded_rectangle(sc(3, 25+bob, 93, 39+bob),
+    d.rounded_rectangle(sc(3, 25 + bob, 93, 39 + bob),
                         radius=int(round(7 * k)), fill=rim, outline=ink,
                         width=max(1, int(round(4 * k))))
-    oval((33, 3+bob, 63, 34+bob), '#fff086', ink)
-    oval((41, 10+bob, 55, 24+bob), 'white', width=1)
+    oval((33, 3 + bob, 63, 34 + bob), '#fff086', ink)
+    oval((41, 10 + bob, 55, 24 + bob), 'white', width=1)
     tile = tile.resize((MINER_SIZE, MINER_SIZE), Image.Resampling.LANCZOS)
     return add_pickaxe(tile, frame) if action == 'dig' else tile
 
