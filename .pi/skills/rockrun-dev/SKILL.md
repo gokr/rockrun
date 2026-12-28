@@ -68,17 +68,57 @@ heroes. Repos: `~/git/rockrun` (main) and `~/git/rockrun-mp`
   Digging is proximity-based (`world.digAround`); floors need a
   downward input.
 - ORX animations: OBJECT key is `AnimationSet`; the set lists
-  `StartAnimList = Idle # Run # Dig` with per-anim sections carrying
-  their own Texture/KeyDuration; hero strips are 24px frames at scale
-  1.25 with an explicit physics part (~26px).
+  `StartAnimList = Idle # Run # Dig`, each entry mapping `Name = Section`
+  where the section carries Texture/KeyDuration; transitions are
+  `Dig-> = .Idle`. Non-Finn miners use per-character animation names
+  (IdleP2..4) because ORX registers animation names globally — the
+  name follows the CHOSEN MINER, not the player slot.
+- **Textures are 4x density** (256px tiles, 1024x256 creature strips,
+  96px miner frames, 96x96 animation frames at scale 0.3125): object
+  `Scale` and explicit physics part boxes are compensated so world
+  sizes stay identical. Startup checks in rockrun.nim assert each
+  object's world footprint — never change a Scale without preserving it.
+- Amoeba renders as `AmoebaAnimSet` (seamless 4-frame looping strip,
+  `FrameSize (256,256,0)`, scale 0.125) so adjacent cells merge and the
+  growth pulsates; its texture generator uses periodic (integer
+  frequency) fields so the tile wraps in both axes.
 - Box2D bodies must never be deleted inside contact callbacks: ORX
   events arrive during physics steps; contacts are queued in
   contacts.nim and drained once per frame; `destroyedObjects`
   (world.nim) protects same-frame pairs.
+- **Contact events are drained a frame AFTER the physics step**, so by
+  the time a landing boulder is inspected the solver has already zeroed
+  its velocity — every fall then looks like a gentle settle and no thud
+  plays. contacts.snapshotSpeeds() records dynamic body speeds at the end
+  of updateGame (physics steps at LOWER clock priority later in the same
+  tick) and impact checks read that snapshot. Rock-on-rock impacts use
+  the pair's closing speed with a shorter throttle and lower threshold.
 - Core clock runs at ~display frequency (240Hz on the dev host) with a
   dt clamp; scripted tests use `TestClockMultiplier` instead of real
   seconds. The startup-test scenario is a declarative `TestAction`
   table in rockrun.nim.
+- Never create *and* delete a sound in the same tick: miniaudio's async
+  loader thread races and crashes (observed in the audio job worker).
+  Startup sound checks therefore validate config keys + file existence.
+- `orxDisplay_SetFullScreen(true)` reuses the 720p window size; native
+  desktop fullscreen needs `setVideoMode` with the monitor default mode.
+  Viewports default to RelativeSize (1,1) so they follow the window while
+  the cameras keep their fixed 1280x720 frustums.
+
+## Start screen, credits and music
+
+- Start screen (`src/menu.nim`, config `MenuSystem`/`CreditsSystem`)
+  renders in the HUD viewport at z=-1.05..-1.2: logo, four miner cards
+  driven by `gs.joined`/`gs.character`, pulsing prompt. `gs.joined` and
+  `gs.character` are the single source of truth (no `joinedPlayers`).
+- Per-slot picker inputs: `PickPrev`/`PickNext` plus P2..P4 variants
+  (bumpers; Q/E, `,`/`.`, U/O, numpad 7/9). Picking also joins the slot.
+  `world.applyCharacter` swaps the AnimationSet on a live hero.
+- Music (`src/music.nim`): MenuMusic + GameMusic..GameMusic5, one track
+  per cave, switched by phase/cave in updateMusic(). All Kevin MacLeod
+  (incompetech.com) CC-BY 4.0; the Credits screen (C / controller X)
+  lists every used title + license line, and startup checks assert each
+  title appears in a credit line (incompetech FAQ requirement for games).
 
 ## Multiplayer (merged into main as of 1.1.0)
 
