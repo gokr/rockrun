@@ -39,6 +39,7 @@ type
     taSpawnCreature
     taExplodeCreature
     taCheckBlastGems
+    taCheckPatrol
     taCheckBlock
     taCheckAmoeba
     taFakeQuota
@@ -96,14 +97,17 @@ const
     TestAction(at: 2.5, kind: taSpawnGem, cx: 14, cy: 2),
     TestAction(at: 3.0, kind: taBoulderFell),
     TestAction(at: 3.0, kind: taScreenshot),
-    # Butterfly blast over open sand: a 3x3 diamond burst.
+    # No wall on the right here: repeated right turns used to spin in place.
+    TestAction(at: 3.1, kind: taSpawnCreature, config: "Butterfly", cx: 12, cy: 12),
+    TestAction(at: 4.1, kind: taCheckPatrol),
+    # Butterfly blast in the lower gallery.
     TestAction(at: 6.4, kind: taSpawnCreature, config: "Butterfly",
-               cx: 31, cy: 14),
+               cx: 31, cy: 15),
     TestAction(at: 6.4, kind: taExplodeCreature),
     # Firefly blast far away (so the two 3x3 blast zones do not overlap):
     # leaves empty space behind, no diamonds.
     TestAction(at: 6.5, kind: taSpawnCreature, config: "Firefly",
-               cx: 20, cy: 10),
+               cx: 13, cy: 13),
     TestAction(at: 6.5, kind: taExplodeCreature),
     # Butterfly blast next to brick walls: the bricks are wrecked.
     TestAction(at: 6.6, kind: taSpawnCreature, config: "Butterfly",
@@ -113,7 +117,7 @@ const
     TestAction(at: 6.7, kind: taSpawnCreature, config: "Butterfly",
                cx: 22, cy: 9),
     TestAction(at: 6.7, kind: taExplodeCreature),
-    TestAction(at: 7.0, kind: taCheckBlastGems, cx: 31, cy: 14),
+    TestAction(at: 7.0, kind: taCheckBlastGems, cx: 31, cy: 15),
     TestAction(at: 7.2, kind: taCheckBlock, cx: 29, cy: 12, config: "cbNone"),
     TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
     TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
@@ -276,8 +280,8 @@ proc startCountdown() =
   gs.phaseTimer = CountdownBeat
 
 proc reloadLevel() =
+  creatures.clearCreatures()
   if world.loadWorld(gs.levelIndex):
-    creatures.clearCreatures()
     creatures.spawnPending()
     amoeba.resetAmoeba()
     if test.active and gs.levelIndex == 1:
@@ -307,6 +311,7 @@ proc startRun() =
   gs.playerCount = max(1, joinedPlayers.count(true))
   world.looseSandEnabled = looseSand
   resetRun()
+  creatures.clearCreatures()
   if not world.loadWorld(0):
     return
   creatures.spawnPending()
@@ -460,6 +465,21 @@ proc runTestScript(deltaTime: float32) =
       test.spawnedCreature = creatures.spawnCreature(
         action.config, action.cx, action.cy,
         (if action.config == "Firefly": ckFirefly else: ckButterfly))
+      testCheck(test.spawnedCreature != nil, "could not spawn " & action.config)
+    of taCheckPatrol:
+      if creatures.creatures.len == 1:
+        let c = creatures.creatures[0]
+        testCheck(c.cellX >= 15, "butterfly failed to cross the open gallery")
+        # Open the roof before the next steering update, like a dig contact.
+        testCheck(not creatures.isDazed(c.obj), "unexpected daze in open flight")
+        world.clearCell(c.cellX, c.cellY - 1)
+        testCheck(creatures.isDazed(c.obj), "no reaction time on breakthrough")
+        creatures.clearCreatures()
+        testCheck(world.isDestroyed(c.obj), "old creature body survived teardown")
+      else:
+        testCheck(false, "missing patrol butterfly")
+      testCheck(creatures.spawnCreature("Butterfly", 1, 4, ckButterfly) == nil,
+        "butterfly spawned in solid dirt")
     of taExplodeCreature:
       ## Regression: exploding a creature must leave no dangling record
       ## (a falling boulder once crashed updateCreatures this way). A
@@ -472,13 +492,14 @@ proc runTestScript(deltaTime: float32) =
       if not firefly:
         test.gemsBeforeBlast = world.gems.len
       let before = world.pendingSpawnCount()
+      let trackedBefore = creatures.creatures.len
       creatures.explodeCreature(test.spawnedCreature)
       let queued = world.pendingSpawnCount() - before
       if firefly:
         test.fireflyGemCount = queued
       else:
         test.explodedGemCount = queued
-      testCheck(creatures.creatures.len == 0,
+      testCheck(creatures.creatures.len == trackedBefore - 1,
         "creature record still tracked after explosion")
     of taCheckBlock:
       ## Assert the structural block kind of a cell (bricks blasts wreck,

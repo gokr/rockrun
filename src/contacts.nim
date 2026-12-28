@@ -231,7 +231,16 @@ proc processContact(contact: Contact) =
       discard gem.addSound("ClinkSound")
 
 proc processContacts*() =
-  ## Applies all queued contacts. Runs once per frame, after physics.
+  ## Resolve digging and sand contact before testing creature lethality.
+  ## Box2D can report both contacts in either order in the same step.
+  var encounters: seq[Contact]
   for contact in pendingContacts:
+    if world.isDestroyed(contact.first) or world.isDestroyed(contact.second):
+      continue
+    if {kindOf(contact.first), kindOf(contact.second)} == {kPlayer, kCreature}:
+      encounters.add(contact)
+    else:
+      processContact(contact)
+  for contact in encounters:
     processContact(contact)
   pendingContacts.setLen(0)

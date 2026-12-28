@@ -1,17 +1,5 @@
-## Fireflies and butterflies: classic Boulder Dash wall huggers.
-##
-## The original steering rule: at every cell centre a creature first
-## tries to turn to its preferred side (fireflies LEFT, butterflies
-## RIGHT), then goes straight, and only if both are blocked it turns the
-## other way on the spot. That is what makes them trace the edge of the
-## open space - fireflies counter-clockwise, butterflies clockwise -
-## instead of flying straight lines. They move smoothly between cell
-## centres as small physics bodies and make their turning decision only
-## when they reach a cell centre: the deterministic grid behaviour of
-## the original, physical on the way there. Creatures treat each other
-## as solid and never share a cell.
-##
-## Crushing one with a falling boulder turns it into a burst of diamonds.
+## Fireflies keep terrain to their left, butterflies to their right.
+## In open space they fly straight until they find an edge.
 import math
 import norx
 import game
@@ -34,6 +22,7 @@ type
     legTime*: float32 ## time since the leg baseline was taken
     wakeTimer*: float32 ## daze after the blocking sand is dug away
     wasTouchingSand*: bool ## pressed against sand (set by contacts)
+    blockedCells: array[4, bool] ## refreshed on entering each cell
 
 var
   creatures*: seq[Creature]
@@ -42,10 +31,8 @@ const
   FireflySpeed* = 90.0'f32
   ButterflySpeed* = 115.0'f32
   ArrivalDistance = 6.0'f32
-  ## How long a creature freed from sand (its blocking wall was dug
-  ## away) stays dazed: classic BD's reaction window when digging into
-  ## a hidden creature.
-  WakeTime = 0.4'f32
+  ## Grace period after digging into an occupied passage.
+  WakeTime = 0.6'f32
   ## Stuck detection: the distance to the target cell must shrink by at
   ## least StuckMinProgress px per StuckWindow seconds. Windowed and
   ## time-based on purpose - per-frame thresholds break at high clock
@@ -63,21 +50,23 @@ const
   ## into a creature pops it, from any direction.
   CreatureCrushSpeed = 40.0'f32
 
-proc blockedAt(cx, cy: int): bool =
-  ## True when a cell stops a creature: outside, a structural block
-  ## (brick, steel, amoeba), or any sand.
-  if cx < 0 or cx >= worldW or cy < 0 or cy >= worldH:
-    return true
-  if world.blockKindAt(cx, cy) != cbNone:
-    return true
-  let cell = world.sandCells[cy * worldW + cx]
-  if cell.refined:
-    result = world.grainCounts[cy * worldW + cx] > 0
-  else:
-    result = cell.big != nil
-
 proc turnLeft(dx, dy: int): tuple[x, y: int] = (dy, -dx)
 proc turnRight(dx, dy: int): tuple[x, y: int] = (-dy, dx)
+
+const NeighbourDirs: array[4, tuple[x, y: int]] =
+  [(x: 1, y: 0), (x: -1, y: 0), (x: 0, y: 1), (x: 0, y: -1)]
+
+proc blockedNeighbours(creature: Creature): array[4, bool] =
+  ## Snapshot the terrain around the current patrol cell.
+  for i, (dx, dy) in NeighbourDirs:
+    result[i] = world.cellBlocked(creature.cellX + dx, creature.cellY + dy)
+
+proc justUncovered(creature: Creature): bool =
+  ## Check at contact time too: player contact can precede steering.
+  for i, (dx, dy) in NeighbourDirs:
+    if creature.blockedCells[i] and
+        not world.cellBlocked(creature.cellX + dx, creature.cellY + dy):
+      return true
 
 proc occupiedByCreature(cx, cy, ignoreIndex: int): bool =
   ## True when another live creature occupies (or is moving into) cell
@@ -94,15 +83,12 @@ proc occupiedByCreature(cx, cy, ignoreIndex: int): bool =
 
 proc blockedFor(creatureIndex, cx, cy: int): bool =
   ## Static obstruction plus other creatures for one steering creature.
-  blockedAt(cx, cy) or occupiedByCreature(cx, cy, creatureIndex)
+  world.cellBlocked(cx, cy) or occupiedByCreature(cx, cy, creatureIndex)
 
-proc chooseDirection(creature: var Creature; creatureIndex: int) =
-  ## Classic Boulder Dash wall-hugging at a cell centre: try the
-  ## preferred turn first (left for fireflies, right for butterflies),
-  ## then straight ahead. If both are blocked, stay in the cell and turn
-  ## the other way so the next decision starts from the new heading.
-  ## Trying the turn first is what makes creatures follow the edge of
-  ## the open space instead of flying straight until they hit a wall.
+proc chooseDirection(creature: var Creature; creatureIndex: int; stalled = false) =
+  ## Turn into an opening only when rounding a real corner. The cell
+  ## behind and to the side is the wall we just passed. Without it,
+  ## turning into free space at every step creates a four-cell orbit.
   let (dx, dy) = (creature.dirX, creature.dirY)
   var turn, away: tuple[x, y: int]
   if creature.kind == ckFirefly:
@@ -111,16 +97,25 @@ proc chooseDirection(creature: var Creature; creatureIndex: int) =
   else:
     turn = turnRight(dx, dy)
     away = turnLeft(dx, dy)
-  for option in [turn, (dx, dy)]:
+  let corner = world.cellBlocked(creature.cellX - dx + turn.x,
+                                 creature.cellY - dy + turn.y)
+  let forward = (x: dx, y: dy)
+  let reverse = (x: -dx, y: -dy)
+  let options = if corner: [turn, forward, away, reverse]
+                else: [forward, away, turn, reverse]
+  for option in options:
     let nx = creature.cellX + option.x
     let ny = creature.cellY + option.y
+    # The physics solver may have stopped us at a rock or gem not in the grid.
+    if stalled and nx == creature.targetX and ny == creature.targetY:
+      continue
     if not blockedFor(creatureIndex, nx, ny):
       creature.dirX = option.x
       creature.dirY = option.y
       creature.targetX = nx
       creature.targetY = ny
       return
-  # Both blocked: rotate on the spot and wait for the next decision.
+  # Fully enclosed: rotate on the spot and wait for the next decision.
   creature.dirX = away.x
   creature.dirY = away.y
   creature.targetX = creature.cellX
@@ -130,6 +125,8 @@ proc spawnCreature*(configName: string; cx, cy: int;
                     kind: CreatureKind): ptr orxOBJECT =
   ## Spawns a creature at a cell center; its initial direction is chosen
   ## against the occupancy map so it never starts pressing into a wall.
+  if world.cellBlocked(cx, cy) or occupiedByCreature(cx, cy, -1):
+    return nil
   result = objectCreateFromConfig(configName)
   if result != nil:
     let position = world.cellWorld(cx, cy)
@@ -138,10 +135,11 @@ proc spawnCreature*(configName: string; cx, cy: int;
     discard result.addFX("SparkleFX")
     let index = creatures.len
     creatures.add(Creature(obj: result, kind: kind, cellX: cx, cellY: cy,
-                           dirX: 1, dirY: 0, targetX: cx + 1, targetY: cy,
+                           dirX: 1, dirY: 0, targetX: cx, targetY: cy,
                            speed: (if kind == ckFirefly: FireflySpeed
                                    else: ButterflySpeed)))
-    chooseDirection(creatures[index], index)
+    creatures[index].blockedCells = blockedNeighbours(creatures[index])
+    # Choose the first leg on update, after all spawn cells are reserved.
 
 proc explodeCreature*(gameObject: ptr orxOBJECT) =
   ## A boulder crushed the creature, classic Boulder Dash style: a
@@ -223,8 +221,10 @@ proc isDazed*(gameObject: ptr orxOBJECT): bool =
   ## nor kill).
   for creature in creatures:
     if creature.obj == gameObject:
-      return creature.wakeTimer > 0.0
-  false
+      return creature.wakeTimer > 0.0 or creature.wasTouchingSand or
+        justUncovered(creature)
+  # Never let an untracked body kill a hero.
+  true
 
 proc updateCreatures*(deltaTime: float32) =
   ## Drives creature steering and smooth movement.
@@ -234,9 +234,10 @@ proc updateCreatures*(deltaTime: float32) =
       continue
     # Wake-up daze: pressed against sand keeps the daze alive; once the
     # sand is dug away the timer runs out and the creature resumes.
-    if creature[].wasTouchingSand:
+    if creature[].wasTouchingSand or justUncovered(creature[]):
       creature[].wakeTimer = WakeTime
       creature[].wasTouchingSand = false
+    creature[].blockedCells = blockedNeighbours(creature[])
     if creature[].wakeTimer > 0.0:
       creature[].wakeTimer = max(0.0'f32, creature[].wakeTimer - deltaTime)
       discard creature[].obj.setSpeed(newVector(0.0, 0.0, 0.0))
@@ -267,12 +268,13 @@ proc updateCreatures*(deltaTime: float32) =
     if dist <= ArrivalDistance:
       creature[].cellX = creature[].targetX
       creature[].cellY = creature[].targetY
+      creature[].blockedCells = blockedNeighbours(creature[])
       chooseDirection(creature[], index)
       creature[].stuckTime = 0.0
       creature[].legTime = 0.0
     elif creature[].stuckTime > StuckLimit:
       creature[].stuckTime = 0.0
-      chooseDirection(creature[], index)
+      chooseDirection(creature[], index, stalled = true)
     # Aim at the (possibly re-steered) target.
     let aim = world.cellWorld(creature[].targetX, creature[].targetY)
     let adx = aim.fX - position.fX
@@ -285,5 +287,7 @@ proc updateCreatures*(deltaTime: float32) =
       creature[].legStartDist = abs(adx) + abs(ady)
 
 proc clearCreatures*() =
-  ## Drops creature tracking before a world reload destroys the objects.
+  ## These bodies are owned here, not in world.clearWorld's terrain lists.
+  for creature in creatures:
+    world.destroyObject(creature.obj)
   creatures.setLen(0)
