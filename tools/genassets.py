@@ -1,11 +1,19 @@
 """Generate Rockrun's procedural textures (CC0, self-made).
 
-Writes 64x64 RGBA PNGs to a target directory (the creature sprites are
-4-frame horizontal strips, 256x64):
+All gameplay textures are rendered at 4x the legacy density so they stay
+crisp on 1080p and 4K displays. World/object configs compensate with
+proportionally smaller object scales, so world units and physics stay
+identical.
+
+Writes 256x256 RGBA PNGs for cells/objects, 1024x256 4-frame horizontal
+strips for the creatures, and 96x96 animation frames (2/2/3 frames per
+row) for the four miners:
 - boulder.png, boulder_small.png, boulder_big.png: irregular rocky
   boulders with shading, speckles and highlight, in three sizes.
 - diamond.png: faceted teal crystal with glow and specular lines.
-- dirt.png: organic 16px-style sand block with speckle noise.
+- dirt.png: organic sand block with speckle noise.
+- wall.png, exit.png: high-resolution vector redraws of the brick wall
+  and exit hatch motifs (matching the original 64px layouts).
 - firefly.png, butterfly.png: 4-frame wing-flap animation strips.
 Deterministic (seeded) so regeneration is reproducible.
 """
@@ -20,8 +28,24 @@ SOUND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data
 
 from PIL import Image, ImageDraw, ImageFilter
 
-SIZE = 64
+LEGACY_SIZE = 64
+TEX_SCALE = 4
+SIZE = LEGACY_SIZE * TEX_SCALE
+MINER_SIZE = 96
+MINER_SUPERSAMPLE = 4
 rng = random.Random(7)
+
+
+def block_noise(size, sigma):
+    """Coarse procedural noise upscaled to the high-resolution canvas.
+
+    Image.effect_noise at full 256px would produce a different grain
+    frequency than the original 64px art; generating at the legacy grid
+    and upscaling keeps the same broad mottling at every resolution.
+    """
+    side = max(8, int(round(size / TEX_SCALE)))
+    return Image.effect_noise((side, side), sigma).convert("RGB").resize(
+        (size, size), Image.Resampling.BICUBIC)
 
 
 def radial_shade(size, rgb, strength=0.55, center=(0.38, 0.32)):
@@ -40,11 +64,12 @@ def make_boulder(name, frac, seed):
     """Boulder occupying `frac` of the tile, rocky irregular polygon."""
     r = random.Random(seed)
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
     rad = frac * size / 2
-    cx = size / 2 + r.uniform(-1.0, 1.0)
-    cy = size / 2 + r.uniform(-1.0, 1.0)
+    cx = size / 2 + r.uniform(-1.0, 1.0) * s
+    cy = size / 2 + r.uniform(-1.0, 1.0) * s
     n = r.randint(9, 12)
     base_pts = []
     for i in range(n):
@@ -60,7 +85,7 @@ def make_boulder(name, frac, seed):
     shade = radial_shade(size, (178, 166, 148), strength=0.55,
                          center=(0.35, 0.28))
     # strata noise
-    noise = Image.effect_noise((size, size), 24).convert("RGB")
+    noise = block_noise(size, 24)
     shade = Image.blend(shade, noise, 0.14)
     # broad dark facets
     facets = Image.new("RGB", (size, size), (0, 0, 0))
@@ -89,17 +114,19 @@ def make_boulder(name, frac, seed):
         mx = (p1[0] + p2[0]) / 2
         my = (p1[1] + p2[1]) / 2
         if (mx - cx) + (my - cy) < 0:
-            rim.line([p1, p2], fill=(235, 228, 210, 230), width=3)
+            rim.line([p1, p2], fill=(235, 228, 210, 230),
+                     width=max(1, int(round(3 * s))))
     img.putalpha(mask)
 
     # soft drop shadow, close and subtle
     shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     sh = Image.new("L", (size, size), 0)
     ImageDraw.Draw(sh).polygon(base_pts, fill=70)
-    sh = sh.filter(ImageFilter.GaussianBlur(1.5))
+    sh = sh.filter(ImageFilter.GaussianBlur(1.5 * s))
     shadow.putalpha(sh)
     final = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    final.paste(shadow, (1, 1), shadow)
+    final.paste(shadow, (max(1, int(round(s))), max(1, int(round(s)))),
+                shadow)
     final.paste(img, (0, 0), mask)
     final.save(os.path.join(OUT_DIR, f"{name}.png"))
     return final
@@ -108,6 +135,7 @@ def make_boulder(name, frac, seed):
 def make_diamond(seed):
     r = random.Random(seed)
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
     cx, cy = size / 2, size / 2
@@ -136,7 +164,7 @@ def make_diamond(seed):
     for y in range(size):
         t = y / size
         if y < belt_y:
-            k = (y - table_y + 8) / (belt_y - table_y + 8)
+            k = (y - table_y + 8 * s) / (belt_y - table_y + 8 * s)
             c = tuple(int(top_c[i] + (mid_c[i] - top_c[i]) * k) for i in range(3))
         else:
             k = (y - belt_y) / max(1, culet_y - belt_y)
@@ -152,12 +180,15 @@ def make_diamond(seed):
         tx = left_top + table_w * i
         k = i / 6
         bx = left_belt + (right_belt - left_belt) * k
-        d.line([(tx, table_y), (bx, belt_y)], fill=line, width=2)
-        d.line([(bx, belt_y + 2), (cx, culet_y)], fill=(170, 230, 250), width=1)
+        d.line([(tx, table_y), (bx, belt_y)], fill=line,
+               width=max(1, int(round(2 * s))))
+        d.line([(bx, belt_y + 2 * s), (cx, culet_y)],
+               fill=(170, 230, 250), width=max(1, int(round(1 * s))))
     # specular sparkle
-    d.ellipse([cx - 8, table_y - 4, cx + 4, table_y + 8], fill=(245, 255, 255))
+    d.ellipse([cx - 8 * s, table_y - 4 * s, cx + 4 * s, table_y + 8 * s],
+              fill=(245, 255, 255))
 
-    grad = grad.filter(ImageFilter.GaussianBlur(0.5))
+    grad = grad.filter(ImageFilter.GaussianBlur(0.5 * s))
     img.paste(grad, (0, 0), mask)
 
     # outer glow
@@ -165,7 +196,7 @@ def make_diamond(seed):
     gd = ImageDraw.Draw(glow)
     gd.polygon(top_pts, fill=90)
     gd.polygon(bot_pts, fill=90)
-    glow = glow.filter(ImageFilter.GaussianBlur(4))
+    glow = glow.filter(ImageFilter.GaussianBlur(4 * s))
     glow_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     glow_img.paste(Image.new("RGB", (size, size), (60, 210, 240)), (0, 0), glow)
     final = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -179,27 +210,35 @@ def make_steel():
     """Steel wall: cool blue-grey riveted plate with a bright bevel, so
     indestructible cells read clearly different from the brick wall."""
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, size - 1, size - 1], fill=(96, 110, 128, 255))
     # inner plate
-    d.rectangle([6, 6, size - 7, size - 7], fill=(126, 142, 162, 255))
+    d.rectangle([6 * s, 6 * s, size - 1 - 6 * s, size - 1 - 6 * s],
+                fill=(126, 142, 162, 255))
+    bevel = max(1, int(round(3 * s)))
     # bevel: light top/left, dark bottom/right
-    d.line([(6, 6), (size - 7, 6)], fill=(190, 208, 228, 255), width=3)
-    d.line([(6, 6), (6, size - 7)], fill=(190, 208, 228, 255), width=3)
-    d.line([(size - 7, 6), (size - 7, size - 7)], fill=(58, 68, 84, 255),
-           width=3)
-    d.line([(6, size - 7), (size - 7, size - 7)], fill=(58, 68, 84, 255),
-           width=3)
+    d.line([(6 * s, 6 * s), (size - 1 - 6 * s, 6 * s)],
+           fill=(190, 208, 228, 255), width=bevel)
+    d.line([(6 * s, 6 * s), (6 * s, size - 1 - 6 * s)],
+           fill=(190, 208, 228, 255), width=bevel)
+    d.line([(size - 1 - 6 * s, 6 * s), (size - 1 - 6 * s, size - 1 - 6 * s)],
+           fill=(58, 68, 84, 255), width=bevel)
+    d.line([(6 * s, size - 1 - 6 * s), (size - 1 - 6 * s, size - 1 - 6 * s)],
+           fill=(58, 68, 84, 255), width=bevel)
     # rivets in the corners
-    for cx, cy in ((16, 16), (size - 17, 16), (16, size - 17),
-                   (size - 17, size - 17)):
-        d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(56, 66, 80, 255))
-        d.ellipse([cx - 3, cy - 3, cx + 2, cy + 2],
+    for cx, cy in ((16 * s, 16 * s), (size - 17 * s, 16 * s),
+                   (16 * s, size - 17 * s), (size - 17 * s, size - 17 * s)):
+        d.ellipse([cx - 4 * s, cy - 4 * s, cx + 4 * s, cy + 4 * s],
+                  fill=(56, 66, 80, 255))
+        d.ellipse([cx - 3 * s, cy - 3 * s, cx + 2 * s, cy + 2 * s],
                   fill=(196, 212, 232, 255))
     # brushed-metal streaks
-    for y in range(12, size - 10, 6):
-        d.line([(12, y), (size - 12, y)], fill=(140, 156, 176, 255), width=1)
+    step = max(1, int(round(6 * s)))
+    for y in range(int(12 * s), int(size - 10 * s), step):
+        d.line([(12 * s, y), (size - 12 * s, y)], fill=(140, 156, 176, 255),
+               width=max(1, int(round(s))))
     img.save(os.path.join(OUT_DIR, "steel.png"))
     return img
 
@@ -209,28 +248,31 @@ def make_amoeba(seed):
     highlight, full bleed so adjoining cells merge into one growth."""
     r = random.Random(seed)
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     base = radial_shade(size, (58, 158, 66), strength=0.5,
                         center=(0.42, 0.36))
-    noise = Image.effect_noise((size, size), 22).convert("RGB")
+    noise = block_noise(size, 22)
     base = Image.blend(base, noise, 0.12)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     mask = Image.new("L", (size, size), 0)
     md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([1, 1, size - 2, size - 2], radius=10, fill=255)
+    md.rounded_rectangle([1, 1, size - 2, size - 2],
+                         radius=int(round(10 * s)), fill=255)
     img.paste(base, (0, 0), mask)
     # bubbles of varying size
     for _ in range(9):
-        x = r.uniform(9, size - 9)
-        y = r.uniform(9, size - 9)
-        rr = r.uniform(2.0, 5.5)
+        x = r.uniform(9 * s, size - 9 * s)
+        y = r.uniform(9 * s, size - 9 * s)
+        rr = r.uniform(2.0 * s, 5.5 * s)
         d.ellipse([x - rr, y - rr, x + rr, y + rr],
-                  fill=(132, 214, 118, 210), outline=(36, 104, 48, 220))
+                  fill=(132, 214, 118, 210), outline=(36, 104, 48, 220),
+                  width=max(1, int(round(s))))
         d.ellipse([x - rr * 0.5, y - rr * 0.55, x + rr * 0.05, y - rr * 0.05],
                   fill=(214, 255, 208, 220))
     # slime highlight
-    d.arc([6, 6, size - 7, size - 7], 200, 320, fill=(190, 250, 180, 200),
-          width=3)
+    d.arc([6 * s, 6 * s, size - 1 - 7 * s, size - 1 - 7 * s], 200, 320,
+          fill=(190, 250, 180, 200), width=max(1, int(round(3 * s))))
     img.save(os.path.join(OUT_DIR, "amoeba.png"))
     return img
 
@@ -240,24 +282,25 @@ def make_dirt(seed):
     small 8px blocks read as granular."""
     r = random.Random(seed)
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     base = radial_shade(size, (196, 138, 62), strength=0.42,
                         center=(0.5, 0.5))
-    noise = Image.effect_noise((size, size), 34).convert("RGB")
+    noise = block_noise(size, 34)
     base = Image.blend(base, noise, 0.18)
     d = ImageDraw.Draw(base)
     # many tiny pebbles
     for _ in range(34):
-        x = r.uniform(3, size - 3)
-        y = r.uniform(3, size - 3)
-        rr = r.uniform(1.1, 2.4)
+        x = r.uniform(3 * s, size - 3 * s)
+        y = r.uniform(3 * s, size - 3 * s)
+        rr = r.uniform(1.1 * s, 2.4 * s)
         shade = r.choice([(150, 102, 46), (170, 120, 55),
                           (215, 160, 85), (130, 92, 45), (190, 140, 70)])
         d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=shade)
     # a few bigger stones
     for _ in range(4):
-        x = r.uniform(6, size - 6)
-        y = r.uniform(6, size - 6)
-        rr = r.uniform(2.6, 4.2)
+        x = r.uniform(6 * s, size - 6 * s)
+        y = r.uniform(6 * s, size - 6 * s)
+        rr = r.uniform(2.6 * s, 4.2 * s)
         shade = r.choice([(142, 96, 44), (162, 114, 52), (205, 152, 80)])
         d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=shade)
         d.ellipse([x - rr * 0.4, y - rr * 0.45, x + rr * 0.2, y + rr * 0.1],
@@ -268,34 +311,36 @@ def make_dirt(seed):
     for _ in range(3):
         x = r.uniform(0, size)
         y = r.uniform(0, size)
-        rr = r.uniform(7, 14)
+        rr = r.uniform(7 * s, 14 * s)
         bd.ellipse([x - rr, y - rr, x + rr, y + rr],
                    fill=(r.randint(6, 22),) * 3)
-    blot = blot.filter(ImageFilter.GaussianBlur(7))
+    blot = blot.filter(ImageFilter.GaussianBlur(7 * s))
     base = Image.blend(base, blot, 0.22)
-    base = base.filter(ImageFilter.GaussianBlur(0.5))
+    base = base.filter(ImageFilter.GaussianBlur(0.5 * s))
     base.convert("RGBA").save(os.path.join(OUT_DIR, "dirt.png"))
     return base
 
 
 def make_firefly(name, body_rgb, wing_rgb, seed):
     """Glowing winged critter, drawn as a 4-frame horizontal animation
-    strip (256x64): the wings spread, beat half-way, fold down and beat
-    half-way again so ORX can loop it while the creature flies. Drawn
-    large in the canvas so the critter reads clearly at game scale."""
+    strip: the wings spread, beat half-way, fold down and beat half-way
+    again so ORX can loop it while the creature flies. Drawn large in the
+    canvas so the critter reads clearly at game scale."""
     r = random.Random(seed)
     size = SIZE
+    s = size / float(LEGACY_SIZE)
     frames = 4
     # Wing openness per frame: open, mid, folded, mid (a loopable flap).
     lifts = [1.0, 0.55, 0.1, 0.55]
     strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
     for frame, lift in enumerate(lifts):
         img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        cx, cy = size / 2, size / 2 + (frame % 2) * 1.0
+        cx, cy = size / 2, size / 2 + (frame % 2) * 1.0 * s
 
         glow = Image.new("L", (size, size), 0)
-        ImageDraw.Draw(glow).ellipse([2, 2, size - 2, size - 2], fill=90)
-        glow = glow.filter(ImageFilter.GaussianBlur(6))
+        ImageDraw.Draw(glow).ellipse([2 * s, 2 * s, size - 2 * s, size - 2 * s],
+                                     fill=90)
+        glow = glow.filter(ImageFilter.GaussianBlur(6 * s))
         glow_img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         glow_img.paste(Image.new("RGB", (size, size), body_rgb), (0, 0),
                        glow)
@@ -303,30 +348,36 @@ def make_firefly(name, body_rgb, wing_rgb, seed):
 
         d = ImageDraw.Draw(img)
         # two big wings: vertical spread and reach follow the flap phase
-        top_y = cy - 4 - 14.0 * lift
-        outer_y = cy + 4 - 6.0 * lift
-        reach = 20.0 + 10.0 * lift
+        top_y = cy - 4 * s - 14.0 * s * lift
+        outer_y = cy + 4 * s - 6.0 * s * lift
+        reach = (20.0 + 10.0 * lift) * s
         for sx in (-1, 1):
-            wpts = [(cx, cy - 4),
+            wpts = [(cx, cy - 4 * s),
                     (cx + sx * reach, top_y),
-                    (cx + sx * (reach - 2.0), outer_y),
-                    (cx, cy + 8)]
+                    (cx + sx * (reach - 2.0 * s), outer_y),
+                    (cx, cy + 8 * s)]
             d.polygon(wpts, fill=wing_rgb + (170,),
                       outline=(20, 20, 40, 255))
         # body
-        d.ellipse([cx - 13, cy - 13, cx + 13, cy + 13],
+        d.ellipse([cx - 13 * s, cy - 13 * s, cx + 13 * s, cy + 13 * s],
                   fill=body_rgb + (255,), outline=(25, 25, 45, 255))
-        d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=(255, 255, 255, 255))
+        d.ellipse([cx - 5 * s, cy - 5 * s, cx + 5 * s, cy + 5 * s],
+                  fill=(255, 255, 255, 255))
         # eyes
-        d.ellipse([cx - 8, cy - 9, cx - 2, cy - 3], fill=(10, 10, 25, 255))
-        d.ellipse([cx + 2, cy - 9, cx + 8, cy - 3], fill=(10, 10, 25, 255))
+        d.ellipse([cx - 8 * s, cy - 9 * s, cx - 2 * s, cy - 3 * s],
+                  fill=(10, 10, 25, 255))
+        d.ellipse([cx + 2 * s, cy - 9 * s, cx + 8 * s, cy - 3 * s],
+                  fill=(10, 10, 25, 255))
         strip.paste(img, (frame * size, 0), img)
     strip.save(os.path.join(OUT_DIR, f"{name}.png"))
     return strip
 
 
 def miner(slot, action, frame):
-    """Paint at 4x for smooth silhouettes, keeping the 24px animation pivot."""
+    """Paint a 96x96 animation frame natively, at 4x supersampling for
+    smooth silhouettes. The legacy layout is expressed on a 24-unit grid
+    scaled by 4, so every proportion (helmet, face, boots, lamp) matches
+    the original miner while staying crisp at 1080p/4K."""
     shell, rim, suit = [
         ('#ffbe1d', '#de610e', '#ff7825'),
         ('#ff4136', '#961523', '#4188e8'),
@@ -334,11 +385,18 @@ def miner(slot, action, frame):
         ('#e3edf8', '#77889e', '#ffb522'),
     ][slot]
     ink = '#161424'
-    tile = Image.new('RGBA', (96, 96))
+    ss = MINER_SUPERSAMPLE
+    size = MINER_SIZE * ss
+    k = size / 96.0            # layout units were authored on a 96 grid
+    tile = Image.new('RGBA', (size, size))
     d = ImageDraw.Draw(tile)
 
-    def oval(box, color, edge=None):
-        d.ellipse(box, fill=color, outline=edge, width=5)
+    def sc(*values):
+        return [v * k for v in values]
+
+    def oval(box, color, edge=None, width=5):
+        d.ellipse(sc(*box), fill=color, outline=edge,
+                  width=max(1, int(round(width * k))))
 
     stride = (1 if frame else -1) if action == 'run' else 0
     bob = (frame % 2) * (5 if stride else 3)
@@ -347,8 +405,8 @@ def miner(slot, action, frame):
         y = 76 - max(0, stride * side * 7)
         oval((x-15, y, x+15, y+18), '#634039', ink)
     oval((20, 45, 76, 86), suit, ink)
-    d.rectangle((25, 72, 71, 79), ink)
-    d.rectangle((42, 71, 54, 80), '#ffc845')
+    d.rectangle(sc(25, 72, 71, 79), fill=ink)
+    d.rectangle(sc(42, 71, 54, 80), fill='#ffc845')
     for side in (-1, 1):
         x = 48 + side * 31
         y = 66 + stride * side * 9
@@ -358,26 +416,32 @@ def miner(slot, action, frame):
     metal = slot == 3
     oval((10, 10+bob, 86, 66+bob), ink if metal else '#ffba81', ink)
     for x in (34, 62):
-        oval((x-6, 39+bob, x+5, 54+bob), '#2aeaff' if metal else ink)
-        oval((x-4, 40+bob, x, 44+bob), 'white')
+        oval((x-6, 39+bob, x+5, 54+bob), '#2aeaff' if metal else ink,
+             width=5)
+        oval((x-4, 40+bob, x, 44+bob), 'white', width=1)
     if slot == 1:
-        d.pieslice((17, 36+bob, 79, 70+bob), 15, 165, '#542919')
-    d.arc((39, 49+bob, 56, 59+bob), 5, 170, 'white' if slot else ink, 3)
-    d.pieslice((8, 1+bob, 88, 65+bob), 180, 360, shell, ink, 5)
-    d.arc((15, 8+bob, 79, 57+bob), 198, 250, '#fff3a9', 5)
-    d.rounded_rectangle((3, 25+bob, 93, 39+bob), 7, rim, ink, 4)
+        d.pieslice(sc(17, 36+bob, 79, 70+bob), 15, 165, fill='#542919')
+    d.arc(sc(39, 49+bob, 56, 59+bob), 5, 170,
+          fill='white' if slot else ink, width=max(1, int(round(3 * k))))
+    d.pieslice(sc(8, 1+bob, 88, 65+bob), 180, 360, fill=shell, outline=ink,
+               width=max(1, int(round(5 * k))))
+    d.arc(sc(15, 8+bob, 79, 57+bob), 198, 250, fill='#fff3a9',
+          width=max(1, int(round(5 * k))))
+    d.rounded_rectangle(sc(3, 25+bob, 93, 39+bob),
+                        radius=int(round(7 * k)), fill=rim, outline=ink,
+                        width=max(1, int(round(4 * k))))
     oval((33, 3+bob, 63, 34+bob), '#fff086', ink)
-    oval((41, 10+bob, 55, 24+bob), 'white')
-    tile = tile.resize((24, 24), Image.Resampling.LANCZOS)
+    oval((41, 10+bob, 55, 24+bob), 'white', width=1)
+    tile = tile.resize((MINER_SIZE, MINER_SIZE), Image.Resampling.LANCZOS)
     return add_pickaxe(tile, frame) if action == 'dig' else tile
 
 
 def make_hero_strips():
     for slot, suffix in enumerate(['', '2', '3', '4']):
         for action, count in [('idle', 2), ('run', 2), ('dig', 3)]:
-            strip = Image.new('RGBA', (24 * count, 24))
+            strip = Image.new('RGBA', (MINER_SIZE * count, MINER_SIZE))
             for i in range(count):
-                strip.paste(miner(slot, action, i), (24*i, 0))
+                strip.paste(miner(slot, action, i), (MINER_SIZE*i, 0))
             strip.save(os.path.join(OUT_DIR, f'{action}{suffix}.png'))
 
 
@@ -467,28 +531,147 @@ def make_beeps():
 
 def add_pickaxe(tile, step):
     """Draws a clearly visible swinging pickaxe over a dig frame:
-    step 0 winds up, step 1 is overhead, step 2 is swung down in front."""
+    step 0 winds up, step 1 is overhead, step 2 is swung down in front.
+    Coordinates follow the 24-unit miner grid so the pickaxe scales with
+    the 96px animation frame."""
     d = ImageDraw.Draw(tile)
+    k = MINER_SIZE / 24.0
+
+    def sc(*values):
+        return [v * k for v in values]
+
     angles = {0: -60, 1: 75, 2: -140}
     angle = math.radians(angles[step])
-    px, py = 13.0, 14.0            # grip point (hands)
-    handle_len = 14.5
+    px, py = 13.0 * k, 14.0 * k            # grip point (hands)
+    handle_len = 14.5 * k
     hx = px + handle_len * math.cos(angle)
     hy = py + handle_len * math.sin(angle)
     # handle: thick brown shaft with a darker outline
-    d.line([(px, py), (hx, hy)], fill=(70, 40, 15, 255), width=5)
-    d.line([(px, py), (hx, hy)], fill=(140, 90, 35, 255), width=3)
+    d.line([(px, py), (hx, hy)], fill=(70, 40, 15, 255),
+           width=max(1, int(round(5 * k))), joint="curve")
+    d.line([(px, py), (hx, hy)], fill=(140, 90, 35, 255),
+           width=max(1, int(round(3 * k))), joint="curve")
     # head: crescent pick, drawn as two short thick strokes at the tip
     perp = angle + math.pi / 2
-    head_pts = [(hx + 7.5 * math.cos(perp), hy + 7.5 * math.sin(perp)),
-                (hx - 4.0 * math.cos(perp), hy - 4.0 * math.sin(perp))]
-    d.line(head_pts, fill=(30, 30, 35, 255), width=6)
-    d.line(head_pts, fill=(205, 210, 215, 255), width=3)
+    head_pts = [(hx + 7.5 * k * math.cos(perp),
+                 hy + 7.5 * k * math.sin(perp)),
+                (hx - 4.0 * k * math.cos(perp),
+                 hy - 4.0 * k * math.sin(perp))]
+    d.line(head_pts, fill=(30, 30, 35, 255),
+           width=max(1, int(round(6 * k))))
+    d.line(head_pts, fill=(205, 210, 215, 255),
+           width=max(1, int(round(2 * k))))
     # small bright sparkle at the working end
-    ex = hx + 8.5 * math.cos(perp)
-    ey = hy + 8.5 * math.sin(perp)
-    d.ellipse([ex - 1.5, ey - 1.5, ex + 1.5, ey + 1.5], fill=(255, 255, 240, 255))
+    ex = hx + 8.5 * k * math.cos(perp)
+    ey = hy + 8.5 * k * math.sin(perp)
+    r = 1.5 * k
+    d.ellipse([ex - r, ey - r, ex + r, ey + r],
+              fill=(255, 255, 240, 255))
     return tile
+
+
+def make_wall():
+    """High-resolution redraw of the classic brick wall motif: a rounded
+    red brick block with grey mortar courses and a bright rim."""
+    ss = 4
+    size = SIZE * ss
+    k = size / float(LEGACY_SIZE)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    rim = max(1, int(round(2 * k)))
+    # bright rim + red brick body, rounded like the original tile
+    d.rounded_rectangle([0, 0, size - 1, size - 1],
+                        radius=int(round(10 * k)),
+                        fill=(255, 83, 66, 255))
+    d.rounded_rectangle([rim, rim, size - 1 - rim, size - 1 - rim],
+                        radius=int(round(8 * k)),
+                        fill=(205, 67, 52, 255))
+    # mortar courses: full-width rows plus staggered vertical joints
+    mortar = (129, 154, 156, 255)
+    dark = (117, 140, 142, 255)
+    mw = max(1, int(round(2 * k)))
+    rows = [16, 32, 48]
+    for y in rows:
+        d.rectangle([0, y * k, size - 1, (y + 2) * k - 1], fill=mortar)
+        d.rectangle([0, (y + 1.4) * k, size - 1, (y + 2) * k - 1],
+                    fill=dark)
+    for x in (16, 48):
+        for y0, y1 in ((0, 16), (32, 48)):
+            d.rectangle([x * k, y0 * k, (x + 2) * k - 1, y1 * k - 1],
+                        fill=mortar)
+            d.rectangle([(x + 1.4) * k, y0 * k, (x + 2) * k - 1, y1 * k - 1],
+                        fill=dark)
+    for y0, y1 in ((18, 32), (50, 64)):
+        x = 32
+        d.rectangle([x * k, y0 * k, (x + 2) * k - 1, y1 * k - 1],
+                    fill=mortar)
+        d.rectangle([(x + 1.4) * k, y0 * k, (x + 2) * k - 1, y1 * k - 1],
+                    fill=dark)
+    img = img.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    img.save(os.path.join(OUT_DIR, "wall.png"))
+    return img
+
+
+def make_exit():
+    """High-resolution redraw of the green exit hatch: rounded frame, a
+    cross-braced upper grate and a dark lower hatch panel."""
+    ss = 4
+    size = SIZE * ss
+    k = size / float(LEGACY_SIZE)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    bright = (51, 226, 125, 255)
+    body = (46, 204, 113, 255)
+    d.rounded_rectangle([0, 0, size - 1, size - 1],
+                        radius=int(round(6 * k)), fill=bright)
+    d.rounded_rectangle([2 * k, 2 * k, size - 1 - 2 * k, size - 1 - 2 * k],
+                        radius=int(round(4 * k)), fill=body)
+    # upper grate: lighter panel with a darker diamond cross-brace
+    grate = (40, 180, 98, 255)
+    brace = (33, 152, 83, 255)
+    panel = [9 * k, 5 * k, 54 * k, 34 * k]
+    d.rectangle(panel, fill=grate)
+    bw = max(1, int(round(2.4 * k)))
+    d.line([(panel[0], panel[1]), (panel[2], panel[3])],
+           fill=brace, width=bw)
+    d.line([(panel[2], panel[1]), (panel[0], panel[3])],
+           fill=brace, width=bw)
+    mid_x = (panel[0] + panel[2]) * 0.5
+    d.line([(panel[0], (panel[1] + panel[3]) * 0.5),
+            (mid_x, panel[1]),
+            (panel[2], (panel[1] + panel[3]) * 0.5),
+            (mid_x, panel[3]),
+            (panel[0], (panel[1] + panel[3]) * 0.5)],
+           fill=brace, width=bw, joint="curve")
+    # separator band and lower hatch
+    d.rectangle([2 * k, 37 * k, size - 1 - 2 * k, 39 * k],
+                fill=(67, 209, 127, 255))
+    d.rectangle([7 * k, 40 * k, 56 * k, size - 1 - 2 * k],
+                fill=(41, 183, 101, 255))
+    d.rectangle([12 * k, 43 * k, 51 * k, 57 * k], fill=(29, 136, 74, 255))
+    img = img.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    img.save(os.path.join(OUT_DIR, "exit.png"))
+    return img
+
+
+def make_miners_preview():
+    """Preview sheet of all four miners' strips at 2x, saved under
+    assets/ (documentation only; the game loads data/texture)."""
+    cell = MINER_SIZE * 2
+    actions = [('idle', 2), ('run', 2), ('dig', 3)]
+    sheet = Image.new("RGBA", (cell * 7, cell * 4), (20, 20, 30, 255))
+    for slot in range(4):
+        x = 0
+        for action, count in actions:
+            for i in range(count):
+                frame = miner(slot, action, i)
+                frame = frame.resize((cell, cell), Image.Resampling.NEAREST)
+                sheet.paste(frame, (x, slot * cell), frame)
+                x += cell
+    out = os.path.join(os.path.dirname(__file__), "..", "assets")
+    os.makedirs(out, exist_ok=True)
+    sheet.save(os.path.join(out, "miners.png"))
+    return sheet
 
 
 def make_icon():
@@ -532,13 +715,15 @@ def make_icon():
 if __name__ == "__main__":
     # Blobs are drawn slightly larger than the canvas so the rock fills it
     # nearly edge to edge: the visible rock then matches the physics
-    # sphere (object size = full cell), leaving no gap to the sand.
+    # sphere, keeping the same on-screen footprint at every resolution.
     make_boulder("boulder_small", 1.06, 11)
     make_boulder("boulder", 1.06, 23)
     make_boulder("boulder_big", 1.06, 41)
     make_icon()
     make_diamond(5)
     make_dirt(3)
+    make_wall()
+    make_exit()
     make_steel()
     make_amoeba(9)
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
@@ -546,6 +731,7 @@ if __name__ == "__main__":
     make_firefly("firefly", (90, 235, 225), (40, 190, 210), 51)
     make_firefly("butterfly", (225, 95, 235), (160, 60, 190), 77)
     make_hero_strips()
+    make_miners_preview()
     make_beeps()
     make_sfx()
     print("wrote textures")

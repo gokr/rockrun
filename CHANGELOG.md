@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Resolution independence from 720p to native 4K on a TV: the logical
+  layout is fixed at 1280x720 world units while viewports fill the real
+  window/screen, so physics, speeds, collisions and gameplay are identical
+  at any resolution. The window is resizable, `F` toggles between the
+  saved window and the monitor's native desktop fullscreen mode (ORX's
+  plain `SetFullScreen` reused the 720p window size), and
+  `--resolution WxH` / `--fullscreen` select it at startup. Textures are
+  regenerated at 4x density (256px tiles, 1024x256 creature strips, 96px
+  miner frames for Finn, Gus, Ruby and Ottoe) with scales and physics
+  boxes compensated so visible world sizes do not change; startup checks
+  assert the viewport/camera layout and every object's world footprint.
+- Crew names unified as Finn, Gus, Ruby and Ottoe across the site and
+  asset gallery (previously Dynamo, Pit Bull, Rookie, Dirt Bot/Otto).
 - Cross-platform distribution scripts (adapted from Tankfeud): Linux
   AppImage (`makelinux.sh`), Windows zip via a Vagrant VM
   (`makewindows.sh` + `scripts/*.bat`), macOS app bundle + DMG

@@ -261,6 +261,105 @@ proc setEnginePaused(paused: bool) =
   discard setModifier(coreClock, CLOCK_MODIFIER_MULTIPLY,
                       (if paused: 0.0 else: 1.0).orxFLOAT)
 
+var
+  windowedWidth: orxU32 = 1280
+  windowedHeight: orxU32 = 720
+
+proc captureWindowedSize() =
+  ## Remembers the window size to restore when leaving fullscreen.
+  var w, h: orxFLOAT
+  if getScreenSize(addr w, addr h).isSuccess and w > 0 and h > 0:
+    windowedWidth = orxU32(w)
+    windowedHeight = orxU32(h)
+
+proc desktopVideoMode(mode: var orxDISPLAY_VIDEO_MODE): bool =
+  ## Fills `mode` with the current monitor's native desktop mode (the
+  ## ORX default video mode), falling back to the current window size.
+  if getVideoMode(orxU32_UNDEFINED, addr mode) != nil and
+      mode.u32Width > 0 and mode.u32Height > 0:
+    return true
+  var w, h: orxFLOAT
+  if getScreenSize(addr w, addr h).isSuccess and w > 0 and h > 0:
+    mode.u32Width = orxU32(w)
+    mode.u32Height = orxU32(h)
+    mode.u32Depth = 0
+    mode.u32RefreshRate = 0
+    mode.bFullScreen = orxBOOL(0)
+    return true
+  result = false
+
+proc applyFullscreenDesktop(): bool =
+  ## Switches to fullscreen at the monitor's native resolution. ORX's
+  ## SetFullScreen reuses the window size (720p on a 4K display); going
+  ## through SetVideoMode with the default mode gives native pixels.
+  var mode: orxDISPLAY_VIDEO_MODE
+  if desktopVideoMode(mode):
+    mode.bFullScreen = orxBOOL(1)
+    if setVideoMode(addr mode).isSuccess:
+      return true
+  result = setFullScreen(true).isSuccess
+
+proc applyWindowedMode(): bool =
+  ## Restores the saved windowed size instead of leaving fullscreen at
+  ## the monitor resolution.
+  var mode: orxDISPLAY_VIDEO_MODE
+  mode.u32Width = windowedWidth
+  mode.u32Height = windowedHeight
+  mode.u32Depth = 0
+  mode.u32RefreshRate = 0
+  mode.bFullScreen = orxBOOL(0)
+  if windowedWidth > 0 and windowedHeight > 0 and
+      setVideoMode(addr mode).isSuccess:
+    return true
+  result = setFullScreen(false).isSuccess
+
+proc toggleFullscreen() =
+  ## F toggles between the saved window and native desktop fullscreen.
+  if isFullScreen().bool:
+    if applyWindowedMode():
+      echo "Display: windowed ", windowedWidth, "x", windowedHeight
+  else:
+    captureWindowedSize()
+    if applyFullscreenDesktop():
+      var w, h: orxFLOAT
+      discard getScreenSize(addr w, addr h)
+      echo "Display: fullscreen ", int(w), "x", int(h)
+
+proc setupResolution() =
+  ## Resolution independence: the logical layout stays 1280x720 world
+  ## units while windows/fullscreen scale to the real display pixels.
+  ## CLI: `--resolution WIDTHxHEIGHT` starts windowed at that size and
+  ## `--fullscreen` starts at the monitor's native desktop mode.
+  if pushSection("Display").isSuccess:
+    let w = getU32("ScreenWidth")
+    let h = getU32("ScreenHeight")
+    if w > 0 and h > 0:
+      windowedWidth = w
+      windowedHeight = h
+    discard popSection()
+  var explicitWindowSize = false
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--resolution" and i + 1 < params.len:
+      let parts = params[i + 1].split({'x', 'X'})
+      if parts.len == 2:
+        try:
+          let w = parseInt(parts[0])
+          let h = parseInt(parts[1])
+          if w > 0 and h > 0:
+            windowedWidth = orxU32(w)
+            windowedHeight = orxU32(h)
+            explicitWindowSize = true
+        except ValueError:
+          discard
+  if explicitWindowSize and not isFullScreen().bool:
+    discard applyWindowedMode()
+  if isFullScreen().bool or "--fullscreen" in params:
+    # Fullscreen always adopts the monitor's native mode, never 720p.
+    discard applyFullscreenDesktop()
+  else:
+    captureWindowedSize()
+
 proc showLevelIntro() =
   ui.showMessage(&"CAVE {gs.levelIndex + 1} - {gs.levelName}", IntroTime)
   ui.showSubMessage(&"Collect {gs.needed} diamonds", IntroTime)
@@ -642,7 +741,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
       ui.hideMessages()
 
   if hasBeenActivated("ToggleFullScreen"):
-    discard setFullScreen(not isFullScreen().bool)
+    toggleFullscreen()
 
   if hasBeenActivated("Restart"):
     if gs.phase in {phGameOver, phAllComplete}:
@@ -857,6 +956,59 @@ proc runConfigChecks(): bool =
   if not world.validateLevels():
     return false
 
+  # Resolution independence: viewports cover the real window/screen while
+  # both cameras keep their fixed 1280x720 logical layout. This catches a
+  # viewport being pinned to a pixel size or a camera frustum drifting with
+  # the display resolution.
+  var sw, sh: orxFLOAT
+  if getScreenSize(addr sw, addr sh).isFailure or sw <= 0 or sh <= 0:
+    echo "Startup check failed: invalid screen size"
+    return false
+  for (vpName, vp) in [("main", mainViewport), ("hud", hudViewport)]:
+    var vw, vh: orxFLOAT
+    getSize(vp, addr vw, addr vh)
+    if abs(vw.float32 - sw.float32) > 1.0 or
+        abs(vh.float32 - sh.float32) > 1.0:
+      echo "Startup check failed: ", vpName, " viewport ", vw, "x", vh,
+           " does not fill the screen ", sw, "x", sh
+      return false
+  for (camName, cam) in [("MainCamera", mainCamera),
+                         ("HudCamera", getCamera(hudViewport))]:
+    if cam == nil:
+      echo "Startup check failed: missing ", camName
+      return false
+    var fr: orxAABOX
+    discard getFrustum(cam, addr fr)
+    let fw = (fr.vBR.fX - fr.vTL.fX).float32
+    let fh = (fr.vBR.fY - fr.vTL.fY).float32
+    if abs(fw - 1280.0'f32) > 0.01'f32 or
+        abs(fh - 720.0'f32) > 0.01'f32:
+      echo "Startup check failed: ", camName, " frustum ", fw, "x", fh,
+           " is not the 1280x720 logical layout"
+      return false
+
+  # Visual world sizes must not change with texture density: object size
+  # (texture/frame pixels) times scale must keep the 720p world footprint.
+  for (section, expected) in [
+      ("Wall", 32.0), ("Steel", 32.0), ("Sand32", 32.0),
+      ("SandFine", 8.0), ("Amoeba", 32.0), ("Exit", 32.0),
+      ("Boulder", 32.0), ("BoulderSmall", 23.04),
+      ("BoulderBig", 43.52), ("BoulderHuge", 53.76),
+      ("Diamond", 28.8)]:
+    let testObject = objectCreateFromConfig(section)
+    if testObject == nil:
+      echo "Startup check failed: could not create object ", section
+      return false
+    let size = testObject.getSize()
+    let scale = testObject.getScale()
+    let worldSize = (size.fX * scale.fX).float32
+    discard objectDelete(testObject)
+    if abs(worldSize - expected.float32) > 0.05'f32:
+      echo "Startup check failed: ", section, " draws at ", worldSize,
+           " world units instead of ", expected,
+           " (texture scale mismatch)"
+      return false
+
   echo "Rockrun config checks passed"
   # Creatures flap while flying: their animation set must resolve to the
   # looping flight animation (an empty name means the AnimationSet was
@@ -892,6 +1044,8 @@ proc runConfigChecks(): bool =
 
 proc init(): orxSTATUS {.cdecl.} =
   echo "Rockrun starting with ORX ", getVersionFullString()
+
+  setupResolution()
 
   if pushSection("Game").isSuccess:
     gs.levelCount = getS32("LevelCount").int
