@@ -152,7 +152,7 @@ Cross-platform packages (adapted from the Tankfeud build setup):
 | Linux    | `./makelinux.sh`   | AppImage (requires `appimagetool`) |
 | Windows  | `./makewindows.sh` | zip via a Vagrant Windows 10 VM |
 | macOS    | `./makemac.sh`     | DMG app bundle (run on a Mac) |
-| itch.io  | `./publish.sh gokr/rockrun` | pushes linux/windows/mac builds via `butler` |
+| itch.io  | `./publish.sh gokra/rockrun` | pushes linux/windows/mac builds via `butler` |
 
 The Windows VM needs a one-time `scripts/windows-setup.bat` run as
 Administrator (installs Chocolatey, Git, Nim, MinGW); `makeorxwindows.sh`

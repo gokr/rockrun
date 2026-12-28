@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publish Rockrun builds to itch.io using butler.
-# Usage: ./publish.sh gokr/rockrun
-#   or:  ITCH_TARGET=gokr/rockrun ./publish.sh
+# Usage: ./publish.sh gokra/rockrun
+#   or:  ITCH_TARGET=gokra/rockrun ./publish.sh
 set -e
 
 ITCH_TARGET="${1:-${ITCH_TARGET}}"
