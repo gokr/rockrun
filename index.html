@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROCKRUN — Dig deep. Run fast.</title>
+<link rel="icon" href="assets/jewel.png">
+<link rel="stylesheet" href="rockrun.css">
+</head>
+<body id="top">
+<header><a class="brand" href="#top"><img src="assets/jewel.png" alt="">Rockrun</a>
+<nav><a href="#game">The game</a><a href="#crew">The crew</a><a href="#controls">Controls</a></nav>
+<button aria-pressed="false" id="sound"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9H8L13 5V19L8 15H4Z" fill="currentColor"/><path id="waves" d="M16 9L22 15M22 9L16 15"/></svg>Music</button></header>
+<audio loop preload="none" src="data/music/rockrun_theme.ogg"></audio>
+<main>
+<section class="hero"><div class="pitch">
+<h1><img src="assets/rockrun-arcade.webp" alt="Rockrun">Dig deep. <span>Run fast.</span></h1>
+<p>Grab the diamonds, dodge falling boulders and beat the clock. Go solo or bring up to three friends for local co-op.</p>
+<p class="tribute">Rockrun pays homage to <a href="https://en.wikipedia.org/wiki/Boulder_Dash_(video_game)">Boulder Dash</a>, the 1984 Commodore 64 classic by Peter Liepa and Chris Gray.</p>
+<div class="actions"><a class="cta" href="https://github.com/gokr/rockrun/archive/refs/heads/main.zip">↓ &nbsp; Get source</a><a href="#game">How to play</a></div>
+</div></section>
+<section id="crew"><h2>Meet the <span>crew</span></h2>
+<div class="cards">
+<article><b>01</b>
+<div class="poses">
+  <img src="assets/crew/dynamo-ready.webp" alt="Finn — ready">
+  <img src="assets/crew/dynamo-dash.webp" alt="Finn — dash" aria-hidden="true">
+  <img src="assets/crew/dynamo-skid.webp" alt="Finn — skid" aria-hidden="true">
+</div>
+<h3>Finn</h3><p>Digs first. Checks for boulders later.</p></article>
+<article><b>02</b>
+<div class="poses">
+  <img src="assets/crew/pit-bull-ready.webp" alt="Gus — ready">
+  <img src="assets/crew/pit-bull-boulder.webp" alt="Gus — boulder" aria-hidden="true">
+  <img src="assets/crew/pit-bull-thumbs-up.webp" alt="Gus — thumbs up" aria-hidden="true">
+</div>
+<h3>Gus</h3><p>Knows every fault line by heart.</p></article>
+<article><b>03</b>
+<div class="poses">
+  <img src="assets/crew/rookie-ready.webp" alt="Ruby — ready">
+  <img src="assets/crew/rookie-swing.webp" alt="Ruby — swing" aria-hidden="true">
+  <img src="assets/crew/rookie-discovery.webp" alt="Ruby — discovery" aria-hidden="true">
+</div>
+<h3>Ruby</h3><p>Always finds the shortcut.</p></article>
+<article><b>04</b>
+<div class="poses">
+  <img src="assets/crew/dirt-bot-wave.webp" alt="Otto — wave">
+  <img src="assets/crew/dirt-bot-jump.webp" alt="Otto — jump" aria-hidden="true">
+  <img src="assets/crew/dirt-bot-haul.webp" alt="Otto — haul" aria-hidden="true">
+</div>
+<h3>Otto</h3><p>Runs on batteries and bad ideas.</p></article>
+</div></section>
+<section id="game"><div><h2>Into the <span>mine</span></h2><p>Dig through five caves. Collect enough diamonds to unlock each exit, then get there before time runs out.</p><p>Watch what you dig out from under a rock. A falling boulder can crush you, but drop one on a butterfly and you’ll get nine diamonds.</p>
+<ul class="features">
+  <li><strong>1–4 players:</strong> Dig solo or share a diamond quota in local co-op.</li>
+  <li><strong>Box2D physics:</strong> Boulders roll and diamonds tumble as you dig.</li>
+  <li><strong>Game engine:</strong> Built with <a href="https://orx-project.org/">ORX</a> using Nim.</li>
+  <li><strong>Platforms:</strong> Linux, macOS and Windows.</li>
+</ul>
+<a href="https://github.com/gokr/rockrun#building">Build instructions ↗</a></div><img src="assets/gameplay.webp" alt="Rockrun gameplay in First Descent"></section>
+<section id="controls"><h2>Take <span>control</span></h2><p>Join with a movement key or press Start on a controller. Press Enter to begin.</p><p>P1 · WASD &nbsp; / &nbsp; P2 · Arrows &nbsp; / &nbsp; P3 · IJKL &nbsp; / &nbsp; P4 · Numpad 4, 6, 8, 5</p><p>Space · Pause &nbsp; / &nbsp; R · Retry &nbsp; / &nbsp; F · Fullscreen &nbsp; / &nbsp; Esc · Quit</p></section>
+</main>
+<footer>Rockrun by Göran Krampe · Music: <a href="https://incompetech.com">8bit Dungeon Level by Kevin MacLeod</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, converted to OGG)</footer>
+<script>
+const track = document.querySelector('audio');
+const music = document.querySelector('#sound');
+music.onclick = async () => {
+  if (track.paused) {
+    try { await track.play(); }
+    catch { music.textContent = 'Audio unavailable'; return; }
+  } else track.pause();
+  music.setAttribute('aria-pressed', String(!track.paused));
+  document.querySelector('#waves').setAttribute('d', track.paused ? 'M16 9L22 15M22 9L16 15' : 'M16 9Q19 12 16 15M19 6Q25 12 19 18');
+};
+</script></body></html>

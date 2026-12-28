@@ -1,0 +1,66 @@
+@font-face{font-family:Bungee;src:url(data/font/bungee.ttf)}
+*{box-sizing:border-box}
+body{margin:0;background:#11141c;color:#fff4db;font:18px/1.55 system-ui,sans-serif}
+a,button{color:inherit;text-decoration:none}
+a:hover,button:hover,button[aria-pressed=true],span,#game a{color:#ffba32}
+header,nav,.brand,button,.actions{display:flex;align-items:center}
+header,button,.actions,h1,h2,h3,b{font:normal 15px/1.2 Bungee,sans-serif}
+header{justify-content:space-between;padding:18px 6%;background:#0d0e13;border-bottom:1px solid #ffffff20}
+.brand{font-size:25px;gap:10px;color:#ffba32;transform:skew(-6deg)}
+.brand img{width:41px}
+nav{gap:3vw}
+button{border:1px solid #ffffff42;border-radius:8px;gap:9px;padding:10px 15px;cursor:pointer;background:#20212a}
+.hero{background:linear-gradient(90deg,#090a10bb,transparent 58%),url(assets/chase.webp) center 44%/cover;display:flex;align-items:center;min-height:max(510px,47vw);padding:4vw 6% 6vw;position:relative}
+.hero:after{content:'';position:absolute;inset:auto 0 0;height:9%;background:linear-gradient(transparent,#11141c)}
+.pitch{width:43vw;text-shadow:0 3px 6px #000}
+h1,h2,h3{margin:0;transform:skew(-6deg)}
+h1{font-size:3.05vw;white-space:nowrap}
+h1 img{display:block;width:100%;margin:0 0 1.2vw -2%;transform:skew(6deg);filter:drop-shadow(0 6px 1px #100908)}
+p{color:#dadbe0}
+.pitch p{max-width:min(36vw,490px);font-size:clamp(16px,1.4vw,24px);color:#fff3e4;font-weight:500}
+.pitch .tribute{font-size:clamp(15px,1.1vw,18px);color:#dadbe0}
+.tribute a{color:#ffba32;text-underline-offset:3px}
+.tribute a:hover{color:#fff3e4}
+.actions{gap:15px;margin-top:30px}
+.actions a{background:#171c26;border:2px solid #fff4db80;border-radius:9px;padding:16px 21px;box-shadow:0 5px #09090d}
+.actions .cta{color:#231309;text-shadow:none;background:linear-gradient(#ffcf47,#ff9e1d);border-color:#ffdc76;box-shadow:0 5px #b84410}
+.actions a:hover{transform:translateY(-3px);filter:brightness(1.12)}
+main>section:not(.hero){padding:4vw 6%;text-align:center}
+h2{font-size:clamp(32px,3vw,60px);text-shadow:0 4px #050609}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:2vw;margin-top:35px}
+article{position:relative;background:radial-gradient(ellipse at center,#56371e,#1d1b20 75%);border:1px solid #ffffff20;border-radius:15px;padding:24px 12px}
+article:nth-child(2){background:radial-gradient(#5c2323,#201a20 75%)}
+article:nth-child(3){background:radial-gradient(#16505e,#141d25 75%)}
+article:nth-child(4){background:radial-gradient(#354760,#191d28 75%)}
+b{position:absolute;left:15px;top:15px;color:#ffba32}
+.poses{width:100%;aspect-ratio:1;margin:10px auto 16px;position:relative}
+.poses img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.cards article{display:flex;flex-direction:column;min-width:0}
+.poses img:not(:first-child){opacity:0}
+@media (prefers-reduced-motion:no-preference){
+  /* Three four-second turns, with each card starting a little later. */
+  article:nth-child(2){--lag:.6s}
+  article:nth-child(3){--lag:1.2s}
+  article:nth-child(4){--lag:1.8s}
+  .poses img{animation:pose 12s ease-in-out infinite;animation-delay:calc(var(--lag,0s) + var(--turn,-2.4s))}
+  .poses img:nth-child(2){--turn:1.6s}
+  .poses img:nth-child(3){--turn:5.6s}
+}
+@keyframes pose{
+  0%{opacity:0;transform:translateY(4%) scale(.92) rotate(-3deg)}
+  3%{opacity:1;transform:translateY(-1%) scale(1.025) rotate(1deg)}
+  5%,33.333%{opacity:1;transform:none}
+  36.333%,100%{opacity:0;transform:translateY(2%) scale(.94) rotate(3deg)}
+}
+h3{font-size:clamp(16px,1.6vw,32px)}
+article p{font-size:16px;margin-bottom:0}
+#game{display:grid;grid-template-columns:1fr 1.2fr;gap:5vw;background:#191e28;text-align:left;align-items:center}
+#game img{width:100%;border:5px solid #090b10;border-radius:10px}
+.features{padding-left:1.5em;color:#dadbe0;text-align:left}
+.features li{padding-left:.3em;margin:.55em 0}
+.features li::marker{content:'◆ ';color:#27c8f5}
+.features strong{color:#fff4db}
+.features a{text-decoration:underline;text-underline-offset:3px}
+footer{text-align:center;padding:25px;font-size:14px;background:#090b10}footer a{text-decoration:underline}
+@media(max-width:850px){nav{gap:15px;font-size:12px}.actions a{padding:13px;font-size:13px}.cards{grid-template-columns:1fr 1fr}}
+@media(max-width:720px){header{flex-wrap:wrap;gap:18px;padding:14px 5%}nav{order:3;justify-content:space-evenly;width:100%}.brand{font-size:20px}button{font-size:12px;padding:7px}.hero{background:linear-gradient(transparent 35vw,#0b0c11 75vw),url(assets/chase.webp) right top/132% auto no-repeat;min-height:0;padding:55vw 6% 45px}.pitch{width:100%;text-align:center}h1{font-size:6.4vw}h1 img{margin:0 auto 15px}.pitch p{max-width:none}.actions{justify-content:center;gap:10px}.actions a{font-size:12px;padding:13px 10px}#game{display:block}#game img{margin-top:24px}main>section:not(.hero){padding:40px 5%}article p{font-size:14px}article{padding:28px 5px 15px}b{top:9px;left:9px}}

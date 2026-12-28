@@ -18,7 +18,7 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
   they land, and a boulder moving fast enough crushes the player.
 - **A proper hero** — the player is a dynamic body with custom zero gravity
   (classic BD free movement) you steer through the cave with analog
-  precision, animated with idle/run/dig sprite cycles (Kenney adventurer).
+  precision, animated with idle/run/dig sprite cycles (helmeted miners).
 - **Local co-op for 1-4 players** — join in the lobby with a movement key
   or a controller's Start button, dig as a team towards a shared diamond
   quota, and finish the cave together. Dying costs a life and respawns you
@@ -82,8 +82,7 @@ cave is never reloaded while teammates are still in the fight. When every
 player is out of lives, the run ends.
 
 Levels carry four spawn points (`@` for P1 plus `2`/`3`/`4`); each
-player gets their own colored sprite (pink/green/blue/brown palette
-variants from the Kenney sheet). The camera centers on the group and
+player gets their own miner sprite (Finn, Gus, Ruby or Otto). The camera centers on the group and
 zooms out (up to 2.5×) to keep everyone on screen.
 
 ## Controls
