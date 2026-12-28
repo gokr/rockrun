@@ -250,6 +250,12 @@ data/config/      ORX configuration (physics bodies, FX, input, HUD, levels)
 data/texture|sound|music/  game assets (see data/ASSETS.md)
 ```
 
+## Website
+
+Open `website/index.html` or serve `website/` as a standalone static site.
+The site includes copies of the game’s Bungee font, font license and theme
+music in `website/assets/`.
+
 ## Asset licenses
 
 Graphics and sound effects are CC0 (Kenney Sokoban, Impact & Interface
