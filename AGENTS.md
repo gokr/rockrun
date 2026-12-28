@@ -149,6 +149,11 @@ must already exist on itch under that target).
 - The hero has `CustomGravity = (0, 0, 0)` (classic BD anti-gravity). Dig
   happens by direction-aware proximity (`world.digAround`), floors require
   a downward input.
+- ORX anim links: a `.` prefix on a link destination (`Dig-> = .Idle`)
+  means IMMEDIATE_CUT; with it ORX's `setCurrentAnim` returns success but
+  the animation is cut to the target on the same frame, so the Dig swing
+  was never displayed. `movement.animSawDig` now checks `getCurrentAnim()`
+  for "Dig", so the startup test catches a regression.
 - ORX animations: the OBJECT key is `AnimationSet`; the set lists
   `StartAnimList = Idle # Run # Dig` with `Name = Section` mappings to
   sections carrying Texture/KeyDuration, transitions like `Dig-> = .Idle`.

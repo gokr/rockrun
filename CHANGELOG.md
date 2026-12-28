@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the numpad) and cycle its miner with `[` / `]` (in addition to
   numpad 7/9), so a player without a numpad can play and pick Ottoe.
 
+### Fixed
+
+- The dig swing animation never reached the screen: ORX's `.` (immediate
+  cut) prefix on the `Dig->` link made `setCurrentAnim("Dig")` fall
+  straight back to Idle in the same frame, so the pickaxe was never
+  visible. Removed the prefix for all four miners, and the startup check
+  now only passes when ORX is actually showing Dig.
+- Pickaxe art was clipped off the 96px frame and its handle covered the
+  miner's face; the three swing frames are redrawn inside the frame so
+  the pickaxe is readable at in-game size.
+
 ### Changed
 
 - Fullscreen toggle moved to `F11` and screenshots to `F12` (F and H are

@@ -7,6 +7,7 @@
 ## All per-player state (animation, dig timers) lives on the `Player`
 ## record in world.nim; this module only applies inputs to heroes.
 import options
+import std/strutils
 import math
 import norx
 import game
@@ -88,8 +89,6 @@ proc boulderAhead(player: Player; dx: float32): bool =
 proc playAnim(player: var Player; animName: string) =
   if player.obj != nil and player.currentAnim != animName:
     player.currentAnim = animName
-    if animName == "Dig":
-      animSawDig = true
     # Non-Finn miners use per-character animation names (IdleP2,
     # RunP2, DigP2, ...) because ORX registers animations globally and
     # shared names would make heroes reuse each other's anims.
@@ -98,7 +97,16 @@ proc playAnim(player: var Player; animName: string) =
        else: animName & "P" & $(player.character + 1))
     let status = player.obj.setCurrentAnim(fullName.cstring)
     when defined(debugAnim):
-      echo "ANIM -> ", animName, " status=", status
+      echo "ANIM -> ", animName, " status=", status, " orx=",
+           $player.obj.getCurrentAnim()
+    # Trust ORX, not the intent: an AnimationSet link with an immediate
+    # cut (".Idle" on the Dig link) makes setCurrentAnim return success
+    # while ORX falls straight back to Idle in the same frame, so the
+    # dig swing never reached the screen. The startup test asserts
+    # animSawDig, which now only passes if ORX really shows Dig.
+    if animName == "Dig" and status == orxSTATUS(STATUS_SUCCESS) and
+        ($player.obj.getCurrentAnim()).find("Dig") >= 0:
+      animSawDig = true
 
 proc updatePlayer*(player: var Player; deltaTime: float32) =
   ## Applies movement, digging, animation and push feedback for one hero.

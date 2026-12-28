@@ -766,43 +766,38 @@ def make_beeps():
 
 
 def add_pickaxe(tile, step):
-    """Draws a clearly visible swinging pickaxe over a dig frame:
-    step 0 winds up, step 1 is overhead, step 2 is swung down in front.
-    Coordinates follow the 24-unit miner grid so the pickaxe scales with
-    the 96px animation frame."""
+    """Draws a clearly visible swinging pickaxe on the miner's right side:
+    step 0 raises it, step 1 swings it level, step 2 strikes down. All
+    coordinates are in the 96px frame space and stay inside the frame so
+    the pickaxe works at the 30px in-game sprite size too (the old 24-unit
+    grid math pushed the head off-canvas and the handle covered the face)."""
     d = ImageDraw.Draw(tile)
-    k = MINER_SIZE / 24.0
+    k = MINER_SIZE / 96.0
+    # (grip, handle tip, head end 1, head end 2) per swing step
+    poses = [
+        ((70, 70), (82, 44), (74, 42), (92, 46)),   # raised
+        ((70, 70), (84, 62), (78, 52), (92, 72)),   # level swing
+        ((70, 72), (80, 88), (74, 92), (90, 84)),   # strike down
+    ]
+    (px, py), (hx, hy), c1, c2 = poses[step]
 
-    def sc(*values):
-        return [v * k for v in values]
+    def stroke(points, color, width):
+        d.line([(x * k, y * k) for x, y in points], fill=color,
+               width=max(1, int(round(width * k))), joint="curve")
 
-    angles = {0: -60, 1: 75, 2: -140}
-    angle = math.radians(angles[step])
-    px, py = 13.0 * k, 14.0 * k            # grip point (hands)
-    handle_len = 14.5 * k
-    hx = px + handle_len * math.cos(angle)
-    hy = py + handle_len * math.sin(angle)
-    # handle: thick brown shaft with a darker outline
-    d.line([(px, py), (hx, hy)], fill=(70, 40, 15, 255),
-           width=max(1, int(round(5 * k))), joint="curve")
-    d.line([(px, py), (hx, hy)], fill=(140, 90, 35, 255),
-           width=max(1, int(round(3 * k))), joint="curve")
-    # head: crescent pick, drawn as two short thick strokes at the tip
-    perp = angle + math.pi / 2
-    head_pts = [(hx + 7.5 * k * math.cos(perp),
-                 hy + 7.5 * k * math.sin(perp)),
-                (hx - 4.0 * k * math.cos(perp),
-                 hy - 4.0 * k * math.sin(perp))]
-    d.line(head_pts, fill=(30, 30, 35, 255),
-           width=max(1, int(round(6 * k))))
-    d.line(head_pts, fill=(205, 210, 215, 255),
-           width=max(1, int(round(2 * k))))
-    # small bright sparkle at the working end
-    ex = hx + 8.5 * k * math.cos(perp)
-    ey = hy + 8.5 * k * math.sin(perp)
-    r = 1.5 * k
-    d.ellipse([ex - r, ey - r, ex + r, ey + r],
-              fill=(255, 255, 240, 255))
+    # handle: dark outline, brown shaft, lighter core
+    stroke([(px, py), (hx, hy)], (28, 18, 10, 255), 12)
+    stroke([(px, py), (hx, hy)], (128, 80, 32, 255), 9)
+    stroke([(px, py), (hx, hy)], (184, 126, 62, 255), 3)
+    # pick head: dark silhouette, steel body, bright edge
+    stroke([c1, (hx, hy), c2], (24, 24, 32, 255), 15)
+    stroke([c1, (hx, hy), c2], (196, 206, 216, 255), 10)
+    stroke([c1, (hx, hy), c2], (250, 252, 255, 255), 3)
+    # sparkle at the working tip
+    ex, ey = c2
+    r = 4.0 * k
+    d.ellipse([ex * k - r, ey * k - r, ex * k + r, ey * k + r],
+              fill=(255, 255, 230, 255))
     return tile
 
 
