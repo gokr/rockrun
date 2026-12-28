@@ -99,7 +99,7 @@ Version lives in `rockrun.nimble`; `CHANGELOG.md` follows Keep a Changelog
 and is derived from git history. Distribution scripts (adapted from
 Tankfeud): `makelinux.sh` (AppImage, needs `appimagetool`),
 `makewindows.sh` (Windows zip via Vagrant VM + `scripts/*.bat`),
-`makemac.sh` (DMG, run on macOS), `publish.sh gokr/rockrun` (itch.io via
+`makemac.sh` (DMG, run on macOS), `publish.sh gokra/rockrun` (itch.io via
 `butler`; credentials live in `~/.config/itch/butler_creds`, the game
 must already exist on itch under that target).
 
