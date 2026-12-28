@@ -880,13 +880,28 @@ proc validateLevels*(): bool =
       return false
 
     var spawnCount, exits, gemCount = 0
-    for row in level.rows:
-      for symbol in row:
+    for y, row in level.rows:
+      for x, symbol in row:
         case symbol
         of '@', '2', '3', '4': inc spawnCount
         of 'E': inc exits
         of 'D': inc gemCount
-        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'f', 'b', 'a': discard
+        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'a': discard
+        of 'f', 'b':
+          # Creatures must live in open space. A creature inside dirt is
+          # invisible until the player digs it up, and then kills on the
+          # spot - never what a level is meant to feel like.
+          var openNeighbour = false
+          for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            let nx = x + dx
+            let ny = y + dy
+            if nx >= 0 and nx < row.len and ny >= 0 and ny < level.rows.len:
+              if level.rows[ny][nx] == ' ':
+                openNeighbour = true
+          if not openNeighbour:
+            echo "Startup check failed: creature walled in (no open ",
+                 "neighbour) at ", x, ",", y, " in level ", i + 1
+            return false
         else:
           echo "Startup check failed: unknown symbol '", symbol,
                "' in level ", i + 1

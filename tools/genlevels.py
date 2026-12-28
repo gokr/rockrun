@@ -29,6 +29,18 @@ def make_level(w, h):
     return g
 
 
+def place_creature(g, x, y, symbol, name):
+    """Puts a firefly/butterfly on an already carved open cell. Creatures
+    are NEVER hidden inside dirt: an organism buried in sand would pop out
+    the instant the player digs into it, which is neither fun nor classic
+    (the original only ever has creatures in open space)."""
+    assert g[y][x] == EMPTY, (name, x, y, f"creature not in open space: {g[y][x]!r}")
+    assert any(g[y + dy][x + dx] == EMPTY
+               for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))), \
+        (name, x, y, 'creature has no open neighbour')
+    g[y][x] = symbol
+
+
 def carve(g, x0, y0, x1, y1):
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
@@ -317,10 +329,10 @@ def level2():
     g[ey][ex] = EXIT
     # wall-hugging creatures: firefly in the left shaft, butterfly in the
     # right one
-    g[12][9] = 'f'
-    g[16][39] = 'b'
-    g[13][24] = 'b'   # grand hall
-    g[19][18] = 'f'   # lower gallery
+    place_creature(g, 9, 12, 'f', "Rolling Fields")
+    place_creature(g, 39, 16, 'b', "Rolling Fields")
+    place_creature(g, 25, 13, 'b', "Rolling Fields")   # grand hall
+    place_creature(g, 18, 19, 'f', "Rolling Fields")   # lower gallery
     bands = [(17, 9, 31, 9), (11, 4, 15, 8), (33, 4, 37, 8), (40, 6, 45, 12),
              (18, 17, 30, 17), (12, 18, 24, 18), (29, 20, 43, 20), (2, 6, 8, 12),
              (2, 13, 8, 19), (41, 13, 45, 19), (12, 5, 15, 7), (18, 11, 30, 12),
@@ -367,10 +379,10 @@ def level3():
     g[h - 4][w // 2 + 2] = BOULDER
     reserved |= {(w // 2 - 2, h - 4), (w // 2 + 2, h - 4)}
     # creatures: firefly in the upper vault, butterfly in the lower mine
-    g[10][35] = 'f'
-    g[21][24] = 'b'
-    g[16][13] = 'b'   # twin vaults
-    g[21][30] = 'f'   # lower mine
+    place_creature(g, 35, 10, 'f', "Deep Vault")
+    place_creature(g, 24, 21, 'b', "Deep Vault")
+    place_creature(g, 13, 16, 'b', "Deep Vault")   # twin vaults
+    place_creature(g, 30, 21, 'f', "Deep Vault")   # lower mine
     bands = [(3, 4, 19, 10), (28, 6, 44, 7), (7, 13, 19, 13), (28, 13, 41, 13),
              (9, 20, 39, 20), (21, 14, 26, 14), (2, 16, 17, 19),
              (2, 10, 20, 12), (24, 17, 45, 18), (28, 4, 45, 5),
@@ -415,11 +427,11 @@ def level4():
     carve(g, w - 8, h - 5, w - 2, h - 4)
     g[ey][ex] = EXIT
     # creatures
-    g[10][7] = 'f'
-    g[19][30] = 'f'
-    g[20][49] = 'b'
-    g[14][30] = 'b'   # grand hall
-    g[24][32] = 'f'   # lower galleries
+    place_creature(g, 7, 10, 'f', "Rumbling Depths")
+    place_creature(g, 30, 19, 'f', "Rumbling Depths")
+    place_creature(g, 49, 20, 'b', "Rumbling Depths")
+    place_creature(g, 30, 15, 'b', "Rumbling Depths")   # grand hall
+    place_creature(g, 32, 24, 'f', "Rumbling Depths")   # lower galleries
     bands = [(9, 4, 15, 7), (13, 21, 19, 23), (12, 9, 44, 19), (50, 6, 53, 21),
              (24, 24, 40, 25), (42, 21, 47, 22), (2, 6, 8, 12), (2, 14, 8, 20),
              (50, 4, 53, 5), (21, 5, 26, 6), (33, 2, 41, 3)]
@@ -460,11 +472,11 @@ def level5():
     carve(g, w // 2 - 2, h - 5, w // 2 + 2, h - 4)
     g[ey][ex] = EXIT
     # creatures
-    g[13][15] = 'f'
-    g[8][40] = 'b'
-    g[22][28] = 'b'
-    g[9][40] = 'f'    # upper chamber
-    g[22][20] = 'b'   # lower mine
+    place_creature(g, 15, 13, 'f', "The Final Chamber")
+    place_creature(g, 40, 8, 'b', "The Final Chamber")
+    place_creature(g, 28, 22, 'b', "The Final Chamber")
+    place_creature(g, 40, 9, 'f', "The Final Chamber")   # upper chamber
+    place_creature(g, 20, 22, 'b', "The Final Chamber")  # lower mine
     # huge boulder guards at the exit
     g[h - 4][w // 2 - 4] = 'R'
     g[h - 4][w // 2 + 4] = 'R'
