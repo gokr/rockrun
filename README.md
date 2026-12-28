@@ -82,7 +82,7 @@ cave is never reloaded while teammates are still in the fight. When every
 player is out of lives, the run ends.
 
 Levels carry four spawn points (`@` for P1 plus `2`/`3`/`4`); each
-player gets their own miner sprite (Finn, Gus, Ruby or Otto). The camera centers on the group and
+player gets their own miner sprite (Finn, Gus, Ruby or Ottoe). The camera centers on the group and
 zooms out (up to 2.5×) to keep everyone on screen.
 
 ## Controls
