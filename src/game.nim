@@ -8,8 +8,12 @@ const
   CellSize* = 32'f32
   ## Player linear speed in units/second.
   PlayerSpeed* = 235'f32
-  ## Impact speeds for environmental feedback.
-  ThudMinSpeed* = 330'f32
+  ## Impact speeds for environmental feedback. Measured in-engine: a
+  ## one-cell free fall (32 units under Gravity 1400) lands at ~255
+  ## units/s, so the old 330 threshold muted every short drop and
+  ## boulders seemed to land silently. 190 still ignores gentle resting
+  ## contacts while letting one-cell drops thud.
+  ThudMinSpeed* = 190'f32
   ClinkMinSpeed* = 230'f32
   ## Approach momentum (body mass x closing speed) that crushes a hero
   ## or creature. Mass scales with the boulder's sphere radius, so a

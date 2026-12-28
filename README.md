@@ -15,7 +15,8 @@ diamonds to open the exit, and get out before the clock or a boulder gets you.
 - **Real physics gameplay** — every boulder, gem, dirt block, wall and the
   player itself is a Box2D body. Digging removes solid dirt, boulders drop
   and roll off each other with sphere dynamics, gems sparkle and clink when
-  they land, and a boulder moving fast enough crushes the player.
+  they land, and a boulder that drops onto the player crushes (shoved
+  or rolling into you from the side it just pushes, classic BD).
 - **A proper hero** — the player is a dynamic body with custom zero gravity
   (classic BD free movement) you steer through the cave with analog
   precision, animated with idle/run/dig sprite cycles (helmeted miners).

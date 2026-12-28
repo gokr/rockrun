@@ -679,9 +679,9 @@ proc openExit*() =
   if hero != nil:
     discard hero.addSound("ExitOpenSound")
 
-proc spawnBoulderAt*(cx, cy: int): ptr orxOBJECT =
+proc spawnBoulderAt*(cx, cy: int; config = "Boulder"): ptr orxOBJECT =
   ## Spawns an extra boulder (also used by the startup test).
-  result = objectCreateFromConfig("Boulder")
+  result = objectCreateFromConfig(config)
   if result != nil:
     discard result.setPosition(cellWorld(cx, cy))
     world.boulders.add(result)

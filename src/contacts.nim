@@ -125,11 +125,14 @@ proc killHero(heroObj: ptr orxOBJECT; reason: string) =
         (if hero.down: "OUT OF LIVES" else: &"LIVES {hero.lives}"), 1.6)
 
 proc boulderApproach(boulder, other: ptr orxOBJECT;
-                     normal: orxVECTOR): tuple[toward, closing: float32] =
+                     normal: orxVECTOR):
+    tuple[toward, closing, ny: float32] =
   ## The boulder's motion relative to `other` along the contact normal
   ## (re-oriented from the other body toward the boulder): `toward` is
   ## the boulder's own velocity component toward the body (negative =
-  ## approaching), `closing` the speed at which the gap shrinks.
+  ## approaching), `closing` the speed at which the gap shrinks, `ny`
+  ## the vertical component of the re-oriented normal (+y is DOWN in
+  ## Rockrun, so a boulder above `other` has ny < 0).
   var n = normal
   let boulderPos = boulder.getWorldPosition()
   let otherPos = other.getWorldPosition()
@@ -142,23 +145,46 @@ proc boulderApproach(boulder, other: ptr orxOBJECT;
   result.toward = bspeed.fX * n.fX + bspeed.fY * n.fY
   result.closing = (ospeed.fX - bspeed.fX) * n.fX +
                    (ospeed.fY - bspeed.fY) * n.fY
+  result.ny = n.fY
 
 proc heroCrush(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
-  ## Crush decision for heroes. A boulder can be HELD: when it settles
-  ## onto the hero slowly (closing below HoldCrushSpeed, e.g. dug out
-  ## from underneath), the decision is by weight - pebbles and classic
-  ## boulders are supported, big/huge crush. Fast arrivals are impacts
-  ## and judged by momentum (mass x closing). Pushes and rams can never
-  ## crush: the boulder's own velocity must point toward the hero and
-  ## the hero must not be outrunning it.
+  ## Crush decision for heroes. Only a boulder coming DOWN onto the hero
+  ## can crush (classic Boulder Dash): a boulder shoved or rolling into
+  ## the hero from the side merely pushes. That orientation gate is the
+  ## fix for the huge boulder killing on a sideways touch - the weight
+  ## rule used to fire for any approach direction, so nudging the
+  ## largest boulder killed the hero who touched it.
+  ##
+  ## Given a landing from above: a boulder can be HELD when it settles
+  ## slowly (closing below HoldCrushSpeed, e.g. dug out from underneath)
+  ## and the decision is by weight - pebbles and classic boulders are
+  ## supported, only the largest crushes. Fast arrivals are impacts and
+  ## judged by momentum (mass x closing).
   let motion = boulderApproach(boulder, hero, normal)
   if motion.toward >= 0.0 or motion.closing <= 0.0:
+    return false
+  let bspeed = boulder.getSpeed()
+  # +y points down: boulder above the hero (ny < -0.5) and falling
+  # (speed.fY > 0), or the hero pushing up into a descending boulder.
+  let fromAbove = motion.ny < -0.5'f32 and bspeed.fY >= -1.0'f32
+  if not fromAbove:
     return false
   let mass = boulder.getMass()
   if mass > HoldMass:
     return true
   result = motion.closing > HoldCrushSpeed and
            mass * motion.closing > CrushMomentum
+
+proc heroCrushTest*(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
+  ## Exposes the crush predicate for the startup config check (deterministic
+  ## rule test without relying on cave terrain/physics timing).
+  heroCrush(boulder, hero, normal)
+
+proc boulderImpactSound(boulder: ptr orxOBJECT): string =
+  ## Big and huge boulders get the deeper, longer impact sample; pebbles
+  ## and classic boulders the medium thud.
+  if boulder.getMass() > 1.5'f32: "HeavyLandSound"
+  else: "LandSound"
 
 proc processContact(contact: Contact) =
   if gs.phase != phPlaying:
@@ -271,7 +297,7 @@ proc processContact(contact: Contact) =
       gs.thudCount += 1
       if rockOnRock:
         gs.rockRockThudCount += 1
-      discard boulder.addSound("LandSound")
+      discard boulder.addSound(boulderImpactSound(boulder))
     # A resting boulder beds into loose (refined) sand: it slowly eats the
     # grain it rests on, dust and all. Coarse blocks never sink.
     if objectKind(other).startsWith("SandFine"):

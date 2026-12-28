@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Crush rules are now classic Boulder Dash: a boulder only crushes when
+  it lands ON the hero from above. Shoving or rolling the huge boulder
+  into the hero merely pushes - it used to kill whoever touched it, because
+  the weight rule (`mass > HoldMass`) fired for every closing approach
+  regardless of direction. Startup config check asserts both sides.
+- Boulder sounds are actually audible now. Two bugs masked them: the
+  impact threshold (330 units/s) was above the ~255 units/s of a one-cell
+  drop so short falls never triggered, and the contact that fires when a
+  boulder first lands in the cave happens while the cave is still in its
+  intro phase (contacts are ignored then), so nothing was heard. The
+  threshold is 190 (1.5 cells), a boulder landing on the cave floor during
+  play is a regression check, and the thin Kenney land click was replaced
+  with synthesized CC0 samples: a rocky thud for medium boulders, a deeper
+  boom for big/huge ones, and a crystal clink for gems. Music volume is
+  unchanged; impact volumes are raised.
 - Start screen using the supplied crew and logo artwork: logo, four
   miner cards with portraits, join/ready state, a pulsing start prompt and
   controls hints. Hidden once a run begins.

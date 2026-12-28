@@ -65,10 +65,14 @@ licensed under [Creative Commons CC0 1.0](https://creativecommons.org/publicdoma
 ## Sound effects
 
 - [Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds):
-  `sound/dig.ogg`, `sound/push.ogg`, `sound/land.ogg`
-  (also used for the gem clink)
+  `sound/dig.ogg`, `sound/push.ogg`
 - [Kenney Interface Sounds](https://kenney.nl/assets/interface-sounds):
   `sound/collect.ogg`, `sound/win.ogg`, `sound/lose.ogg`
+- Synthesized by `tools/genassets.py` (CC0, deterministic):
+  `sound/rock_land.wav` (medium boulder thud), `sound/rock_heavy.wav`
+  (big/huge boulder boom), `sound/crystal_clink.wav` (gem clink),
+  `sound/explode.wav`, `sound/glass.wav`, `sound/beep.wav`,
+  `sound/beep_go.wav`. `sound/land.ogg` is kept but no longer used.
 
 Both packs are CC0 1.0; license texts in `sound/LICENSE-KENNEY-IMPACT.txt`
 and `sound/LICENSE-KENNEY-INTERFACE.txt`.

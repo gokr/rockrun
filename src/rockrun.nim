@@ -103,6 +103,11 @@ const
     TestAction(at: 1.5, kind: taSpawnBoulder, cx: 31, cy: 2, config: "pair"),
     TestAction(at: 1.2, kind: taMove, dx: 1.0, dy: 0.0, duration: 6.3),
     TestAction(at: 2.5, kind: taSpawnGem, cx: 14, cy: 2),
+    # A single rock dropping to the cave floor DURING play: the first
+    # spawn lands during the cave intro, where contacts are ignored, so
+    # the floor-thud branch needs its own drop.
+    TestAction(at: 2.6, kind: taSpawnBoulder, cx: 10, cy: 12,
+               config: "floor"),
     TestAction(at: 3.0, kind: taBoulderFell),
     TestAction(at: 3.0, kind: taCheckThud),
     TestAction(at: 3.0, kind: taScreenshot),
@@ -534,10 +539,15 @@ proc runTestScript(deltaTime: float32) =
       movement.movementOverride[action.player] = some((action.dx, action.dy))
       test.moveUntil[action.player] = test.time + action.duration
     of taSpawnBoulder:
-      let spawned = world.spawnBoulderAt(action.cx, action.cy)
-      # config == "pair" marks secondary rocks used for the rock-on-rock
-      # thud check; test.boulder stays the single measured drop.
-      if action.config != "pair":
+      let config =
+        if action.config.len == 0 or action.config == "pair" or
+            action.config == "floor": "Boulder"
+        else: action.config
+      let spawned = world.spawnBoulderAt(action.cx, action.cy, config)
+      # Only the config-name-addressed spawn is the measured drop; extra
+      # rocks ("pair", "floor") are scenario helpers and must not repoint
+      # test.boulder at themselves.
+      if action.config == "" or action.config == "Boulder":
         test.boulder = spawned
         if test.boulder != nil:
           test.boulderSpawnY = test.boulder.getWorldPosition().fY
@@ -623,8 +633,14 @@ proc runTestScript(deltaTime: float32) =
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
     of taCheckThud:
+      # Both the rock-on-rock landing and the single boulder dropping to
+      # the cave floor must have thudded. The threshold used to be 330,
+      # above the ~255 units/s of a one-cell drop, so short falls were
+      # silent; the counters make that regression impossible.
       testCheck(gs.rockRockThudCount > 0,
         "boulder-on-boulder landing made no thud sound")
+      testCheck(gs.thudCount > gs.rockRockThudCount,
+        "a boulder landing on the cave floor made no thud sound")
     of taCheckBlastGems:
       ## The diamonds are one frame old now (queued spawns flushed at
       ## end of the detonation frame): they must really exist.
@@ -954,7 +970,8 @@ proc runConfigChecks(): bool =
     # Sound configs are validated by file existence: creating and deleting
     # a sound in the same tick races miniaudio's async loader thread and
     # can crash the sound thread (observed in the audio job worker).
-    for section in ["DigSound", "PushSound", "LandSound", "ClinkSound",
+    for section in ["DigSound", "PushSound", "LandSound", "HeavyLandSound",
+                    "ClinkSound",
                     "ExplodeSound", "GlassSound",
                     "CollectSound", "WinSound", "LoseSound",
                     "ExitOpenSound", "BeepSound", "BeepGoSound",
@@ -1107,6 +1124,37 @@ proc runConfigChecks(): bool =
     if not hasSection(section):
       echo "Startup check failed: start/credits section missing: ", section
       return false
+  # Crush rule: a moving huge boulder touching the hero from the SIDE
+  # must never kill (classic BD: only a boulder dropping on the hero
+  # crushes). The weight rule used to fire for any closing approach, so
+  # nudging the biggest boulder killed whoever touched it.
+  block:
+    let
+      boulder = objectCreateFromConfig("BoulderHuge")
+      hero = objectCreateFromConfig("Player")
+    if boulder == nil or hero == nil:
+      echo "Startup check failed: could not create crush-rule test objects"
+      return false
+    discard boulder.setPosition(newVector(32.0, 0.0, 0.0))
+    discard hero.setPosition(newVector(0.0, 0.0, 0.0))
+    var sideNormal = newVector(1.0, 0.0, 0.0)
+    var downNormal = newVector(0.0, -1.0, 0.0)
+    # Sideways: boulder drifting left (toward the hero) must not crush.
+    discard boulder.setSpeed(newVector(-60.0, 0.0, 0.0))
+    if contacts.heroCrushTest(boulder, hero, sideNormal):
+      echo "Startup check failed: a huge boulder approached from the side " &
+           "crushed the hero"
+      return false
+    # From above: the same slow closure DOES crush (weight rule).
+    discard boulder.setPosition(newVector(0.0, -32.0, 0.0))
+    discard boulder.setSpeed(newVector(0.0, 60.0, 0.0))
+    if not contacts.heroCrushTest(boulder, hero, downNormal):
+      echo "Startup check failed: a huge boulder dropping onto the hero " &
+           "did not crush"
+      return false
+    discard objectDelete(boulder)
+    discard objectDelete(hero)
+
   # Boulders that can be held on the hero's head are decided by mass
   # against HoldMass (game.nim). Assert the configured scales/density
   # actually land on the intended side of that threshold: every boulder

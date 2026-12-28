@@ -566,6 +566,88 @@ def make_sfx():
     print("wrote explosion sounds")
 
 
+def make_rock_sounds():
+    """Synthesizes heavy rocky impact sounds as 16-bit mono WAVs (CC0,
+    deterministic):
+    - rock_land.wav: medium boulder landing (low thump + rubble grit)
+    - rock_heavy.wav: huge/big boulder impact (deeper boom, longer tail)
+    - crystal_clink.wav: bright glassy clink for diamond contacts
+    Replaces the Kenney land.ogg click, which was too thin to read as a
+    heavy boulder landing under the music."""
+    import wave
+    import struct
+    rnd = random.Random(4242)
+    rate = 22050
+
+    def write(name, samples):
+        frames = bytearray()
+        for value in samples:
+            clamped = max(-1.0, min(1.0, value))
+            frames += struct.pack('<h', int(clamped * 32767))
+        with wave.open(os.path.join(SOUND_DIR, name + ".wav"), 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(frames))
+
+    def thud(dur, f_start, f_end, sub_gain, noise_gain, grit_gain):
+        n = int(rate * dur)
+        samples = []
+        low = 0.0
+        low2 = 0.0
+        for i in range(n):
+            t = i / rate
+            frac = t / dur
+            # Pitch drops as the rock settles (sine sweep), fast attack.
+            freq = f_start + (f_end - f_start) * min(1.0, frac * 2.2)
+            body = math.sin(2 * math.pi * freq * t)
+            sub = math.sin(2 * math.pi * (freq * 0.5) * t)
+            env_body = math.exp(-7.0 * t) * min(1.0, t / 0.004)
+            env_sub = math.exp(-4.5 * t) * min(1.0, t / 0.006)
+            # Rubble: noise through a two-pole lowpass + a short bright
+            # crackle right at the impact instant.
+            noise = rnd.uniform(-1.0, 1.0)
+            low += (noise - low) * 0.22
+            low2 += (low - low2) * 0.22
+            env_noise = math.exp(-11.0 * t) * min(1.0, t / 0.002)
+            crack_env = math.exp(-55.0 * t)
+            crack = (noise - low) * crack_env
+            v = (0.62 * body * env_body +
+                 sub_gain * sub * env_sub +
+                 noise_gain * low2 * env_noise +
+                 grit_gain * crack * 0.35)
+            # Short tail fade to zero to avoid a click at the end.
+            if frac > 0.85:
+                v *= max(0.0, (1.0 - frac) / 0.15)
+            samples.append(v)
+        return samples
+
+    # Medium boulder landing: audible thump with grit.
+    write("rock_land", thud(0.34, 120.0, 58.0, 0.30, 0.85, 0.55))
+    # Heavy (big/huge) impact: deeper and longer.
+    write("rock_heavy", thud(0.62, 78.0, 34.0, 0.55, 1.15, 0.70))
+
+    # Crystal clink: three fast-decaying high inharmonic pings.
+    dur = 0.24
+    n = int(rate * dur)
+    samples = [0.0] * n
+    for k in range(3):
+        start = int(rate * rnd.uniform(0.0, 0.012))
+        freq = rnd.uniform(2300.0, 3900.0)
+        length = int(rate * rnd.uniform(0.10, 0.20))
+        amp = rnd.uniform(0.22, 0.38)
+        for i in range(length):
+            if start + i >= n:
+                break
+            t = i / rate
+            env = math.exp(-30.0 * t) * min(1.0, t / 0.0015)
+            tone = math.sin(2 * math.pi * freq * t)
+            shimmer = 0.45 * math.sin(2 * math.pi * freq * 2.76 * t)
+            samples[start + i] += amp * env * (tone + shimmer) * 0.5
+    write("crystal_clink", samples)
+    print("wrote rock impact sounds")
+
+
 def make_beeps():
     """Synthesizes the countdown beeps as 16-bit mono WAVs: a short
     880Hz 'beep' and the long 660Hz final 'BEEEEP'."""
@@ -822,5 +904,6 @@ if __name__ == "__main__":
     make_hero_strips()
     make_miners_preview()
     make_beeps()
+    make_rock_sounds()
     make_sfx()
     print("wrote textures")
