@@ -23,15 +23,21 @@ Source: [Kenney Sokoban](https://kenney.nl/assets/sokoban), licensed under
 - `texture/wall.png`
 - `texture/exit.png`
 
-### Kenney Pixel Platformer
+### Miners and site illustrations
+
+`tools/genassets.py` draws the four miners in 24px frames (idle/run/dig:
+2/2/3 frames). `assets/miners.png` previews the strips enlarged. `assets/crew/` and
+`assets/rockrun-arcade.webp` are transparent WebP exports from the supplied
+`Rockrun-Crew-and-Logos.zip`. The chase and jewel adapt Rockrun concept art;
+confirm publication rights separately from the CC0 packs.
+
+### Kenney Pixel Platformer (legacy)
 
 Source: [Kenney Pixel Platformer](https://kenney.nl/assets/pixel-platformer),
 licensed under [Creative Commons CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 (full text in `texture/LICENSE-KENNEY-PIXEL-PLATFORMER.txt`).
 
-- `texture/idle.png`, `texture/run.png`, `texture/dig.png` — animation
-  strips (4/6/3 frames) cut from the adventurer character sheet of
-  Kenney's Pixel Platformer; source sheet kept as `tools/kenney-characters.png`
+- Original adventurer sheet retained as `tools/kenney-characters.png`.
 
 ## Fonts
 

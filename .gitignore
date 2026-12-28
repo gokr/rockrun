@@ -5,6 +5,7 @@
 
 # Test artifacts
 /screenshots/
+/.scratch/
 # Vagrant machine state (Vagrantfile is tracked)
 .vagrant/
 
