@@ -265,40 +265,60 @@ def make_firefly(name, body_rgb, wing_rgb, seed):
     return strip
 
 
+def miner(slot, action, frame):
+    """Paint at 4x for smooth silhouettes, keeping the 24px animation pivot."""
+    shell, rim, suit = [
+        ('#ffbe1d', '#de610e', '#ff7825'),
+        ('#ff4136', '#961523', '#4188e8'),
+        ('#24edd8', '#09858c', '#ed8138'),
+        ('#e3edf8', '#77889e', '#ffb522'),
+    ][slot]
+    ink = '#161424'
+    tile = Image.new('RGBA', (96, 96))
+    d = ImageDraw.Draw(tile)
+
+    def oval(box, color, edge=None):
+        d.ellipse(box, fill=color, outline=edge, width=5)
+
+    stride = (1 if frame else -1) if action == 'run' else 0
+    bob = (frame % 2) * (5 if stride else 3)
+    for side in (-1, 1):
+        x = 48 + side * (14 + stride * 6)
+        y = 76 - max(0, stride * side * 7)
+        oval((x-15, y, x+15, y+18), '#634039', ink)
+    oval((20, 45, 76, 86), suit, ink)
+    d.rectangle((25, 72, 71, 79), ink)
+    d.rectangle((42, 71, 54, 80), '#ffc845')
+    for side in (-1, 1):
+        x = 48 + side * 31
+        y = 66 + stride * side * 9
+        oval((x-13, y-12, x+13, y+12), '#ad592d', ink)
+
+    # Helmet, face, gloves and lamp have separate dark silhouettes.
+    metal = slot == 3
+    oval((10, 10+bob, 86, 66+bob), ink if metal else '#ffba81', ink)
+    for x in (34, 62):
+        oval((x-6, 39+bob, x+5, 54+bob), '#2aeaff' if metal else ink)
+        oval((x-4, 40+bob, x, 44+bob), 'white')
+    if slot == 1:
+        d.pieslice((17, 36+bob, 79, 70+bob), 15, 165, '#542919')
+    d.arc((39, 49+bob, 56, 59+bob), 5, 170, 'white' if slot else ink, 3)
+    d.pieslice((8, 1+bob, 88, 65+bob), 180, 360, shell, ink, 5)
+    d.arc((15, 8+bob, 79, 57+bob), 198, 250, '#fff3a9', 5)
+    d.rounded_rectangle((3, 25+bob, 93, 39+bob), 7, rim, ink, 4)
+    oval((33, 3+bob, 63, 34+bob), '#fff086', ink)
+    oval((41, 10+bob, 55, 24+bob), 'white')
+    tile = tile.resize((24, 24), Image.Resampling.LANCZOS)
+    return add_pickaxe(tile, frame) if action == 'dig' else tile
+
+
 def make_hero_strips():
-    """Cuts the Kenney adventurer sheet (tools/kenney-characters.png,
-    9x3 grid of 24px tiles with 1px spacing) into animation strips.
-    Row 0 holds the same character model in four palette variants, each
-    a 2-frame walk cycle: green (0-1), blue (2-3), pink (4-5),
-    brown (6-7). Player 1 uses the pink pair (base file names); players
-    2-4 get their own colored strips (green/blue/brown). A procedural
-    pickaxe swing is drawn over the dig frames so the action reads as
-    digging."""
-    src = os.path.join(os.path.dirname(__file__), "kenney-characters.png")
-    sheet = Image.open(src).convert("RGBA")
-    # (file suffix, palette pair on the sheet)
-    palettes = [
-        ("", (4, 5)),   # P1 pink
-        ("2", (0, 1)),  # P2 green
-        ("3", (2, 3)),  # P3 blue
-        ("4", (6, 7)),  # P4 brown
-    ]
-    for suffix, (a, b) in palettes:
-        plans = {
-            f"idle{suffix}": [a, b],
-            f"run{suffix}": [a, b],
-            f"dig{suffix}": [a, b, a],
-        }
-        for name, sel in plans.items():
-            out = Image.new("RGBA", (24 * len(sel), 24), (0, 0, 0, 0))
-            for n, i in enumerate(sel):
-                col, row = i % 9, i // 9
-                tile = sheet.crop(
-                    (col * 25, row * 25, col * 25 + 24, row * 25 + 24))
-                if name.startswith("dig"):
-                    tile = add_pickaxe(tile, n)
-                out.paste(tile, (n * 24, 0), tile)
-            out.save(os.path.join(OUT_DIR, f"{name}.png"))
+    for slot, suffix in enumerate(['', '2', '3', '4']):
+        for action, count in [('idle', 2), ('run', 2), ('dig', 3)]:
+            strip = Image.new('RGBA', (24 * count, 24))
+            for i in range(count):
+                strip.paste(miner(slot, action, i), (24*i, 0))
+            strip.save(os.path.join(OUT_DIR, f'{action}{suffix}.png'))
 
 
 def make_sfx():
