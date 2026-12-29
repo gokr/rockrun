@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[algorithm, math, os, options, sets, strutils, tables]
+import std/[algorithm, math, os, options, random, sets, strutils, tables]
 import norx
 import enet
 import game
@@ -72,6 +72,7 @@ type
     peers*: Table[int, ptr ENetPeer]
     ## Slots whose peer has the full terrain grid for the current cave.
     terrainAcked*: Table[int, bool]
+    dedicated*: bool ## headless server: no local player, slot 0 is free
     ## Host: per-slot sequence number of the last client input applied.
     appliedInputSeq*: Table[int, uint32]
     ## Latest state received (client) for HUD/rendering.
@@ -82,6 +83,35 @@ type
 
 var session*: NetSession
 
+var hostRoundResetRequested* = false
+  ## A dedicated server set this when the last client left: rockrun.nim
+  ## reloads the cave and holds the clock until a new party starts.
+
+var roomToken* = ""
+  ## Party token for this host ("4EKQ"). Set by --token, or generated on
+  ## the first join. Clients must present the same token in their Hello;
+  ## a mismatch is rejected with Bye.
+
+const
+  ## Unambiguous alphabet (no 0/O/1/I/L): the token is read out loud or
+  ## typed off a screenshot.
+  RoomAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+  RoomTokenLength = 4
+
+proc generateRoomToken*(): string =
+  ## 4 characters from a 31-symbol alphabet (~920k combinations): short
+  ## enough to say out loud, long enough that a stranger cannot guess a
+  ## party on a public server.
+  result = ""
+  for _ in 0 ..< RoomTokenLength:
+    result.add(RoomAlphabet[rand(RoomAlphabet.len - 1)])
+
+var clientRoom* = ""
+  ## Token a client presents when joining (--token); "" means "let the
+  ## server hand me one".
+
+var roomTokenSet* = false
+  ## True when the token came from --token / the host: do not regenerate.
 var pendingFx: seq[string]
   ## Bursts recorded during the current tick, flushed with the snapshot.
 
@@ -192,6 +222,7 @@ proc reconcileBoulders(s: NetState) =
     discard obj.setWorldPosition(newVector(
       dequantise(entry.x), dequantise(entry.y), world.BoulderZ))
     discard obj.setWorldRotation(dequantiseAngle(entry.angle))
+
   var doomed: seq[uint32]
   for id in clientBoulders.keys:
     if id notin seen:
@@ -271,6 +302,15 @@ let dumpTick = (block:
   ## Test hook: write the terrain grid to /tmp/rockrun-grid-<who>.txt at
   ## this tick so host and client grids can be diffed.
 
+proc wrappedDegrees(radians: float32): int =
+  ## Rotation folded into [0, 360): a boulder that has rolled two full turns
+  ## reads 18 rad here but 5.43 rad on the client, which is the same picture
+  ## - the snapshot carries a wrapped turn (quantiseAngle).
+  const FullTurn = 2.0'f32 * PI
+  var turns = radians / FullTurn
+  turns = turns - floor(turns)
+  result = (turns * 360.0'f32).round.int mod 360
+
 proc dumpBoulders(who: string) =
   ## Boulder id/position/rotation lines, for comparing host and client.
   var text = ""
@@ -279,7 +319,7 @@ proc dumpBoulders(who: string) =
       continue
     let p = boulder.getWorldPosition()
     text.add($(quantise(p.fX)) & "," & $(quantise(p.fY)) & " a=" &
-             $(boulder.getWorldRotation().int) & "\n")
+             $(wrappedDegrees(boulder.getWorldRotation())) & "\n")
   writeFile("/tmp/rockrun-boulders-" & who & ".txt", text)
 
 proc dumpGrid(who: string) =
@@ -343,6 +383,9 @@ proc hostCrushProbe*() =
   # Pin the victim: with the test's auto-walk on, a walking hero can run
   # out from under the dropped boulder before it lands.
   movement.movementOverride[slot] = options.some((0.0'f32, 0.0'f32))
+  echo "NETDIAG hook: ROCKRUN_NET_CRUSH moved boulders[0] (the topmost " &
+       "boulder) onto slot ", slot, " and dropped it (it will look like a " &
+       "boulder teleported to a spawn) - test hook only"
   echo "NETDIAG crush: dropped boulder on slot ", slot, " phase=", gs.phase,
        " lives=", hero.lives, " invuln=", hero.invulnTimer,
        " respawn=", hero.respawnTimer, " down=", hero.down,
@@ -380,10 +423,17 @@ let netClientKeyTick* = (block:
 let netQuitTick* = (block:
   let v = getEnv("ROCKRUN_NET_QUIT")
   if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
-  ## Test hook: quit (the same path as pressing Esc) once the world reaches
-  ## this tick, so the Bye-on-quit handshake can be scripted.
+  ## Test hook: quit (the same path as pressing Esc) this many world ticks
+  ## AFTER the session came up (connect or host start), so the Bye-on-quit
+  ## handshake can be scripted. Relative: a dedicated server's tick count
+  ## is already large by the time a client joins.
+
 
 let netSpinTest* = getEnv("ROCKRUN_NET_SPIN") != ""
+  ## ROCKRUN_NET_SPIN=1 spins world.boulders[0] every tick (the topmost
+  ## boulder in cave 1, at row 4 next to a diamond) so rotation replication
+  ## is observable in the loopback test. It is a TEST HOOK: without the env
+  ## var set nothing spins.
   ## ROCKRUN_NET_SPIN=1 rotates a boulder on the host every tick so the
   ## rotation-replication path can be verified without a rolling cave.
 
@@ -403,6 +453,16 @@ proc currentTick*(): uint32 {.inline.} =
   ## The world tick, on either side: the host's own counter, or (client)
   ## the tick of the last snapshot it applied.
   if isHost(): session.tick else: session.lastStateTick
+
+var sessionFrames = 0'u32
+  ## Frames since the session came up. A frame counter, not the world
+  ## tick: a client's currentTick() (lastStateTick) is 0 until the first
+  ## snapshot arrives, so a tick-based age would look enormous right after
+  ## the handshake.
+
+proc sessionAgeFrames*(): uint32 {.inline.} =
+  ## Frames since the session started (0 while there is none yet).
+  sessionFrames
 
 proc stop*() =
   ## Tears the session down and frees the ENet host. Tells the far side
@@ -429,8 +489,17 @@ proc stop*() =
   if session.host != nil:
     session.host.close()
     session.host = nil
+  # Keep the error text: the caller (and the client HUD) reads it after the
+  # teardown - resetting the whole session here used to wipe it.
+  let keptError = session.error
+  sessionFrames = 0'u32
   session = NetSession()
+  session.error = keptError
   enetShutdown()
+
+proc lastError*(): string =
+  ## Why the last session ended ("" when it is still running).
+  session.error
 
 # ---------------------------------------------------------------------------
 # Host: build a snapshot out of the live world
@@ -645,8 +714,10 @@ proc sendTerrainDiffs() =
 # Start / stop
 # ---------------------------------------------------------------------------
 
-proc startHost*(port: uint16; playerCount = 1): bool =
-  ## Starts a listen server on `port` and joins as player slot 0.
+proc startHost*(port: uint16; playerCount = 1; dedicated = false): bool =
+  ## Starts a listen server on `port`. A listen server also plays (slot 0 is
+  ## the host's own hero); `dedicated` starts a headless party server with
+  ## no local player, so slot 0 goes to the first client that joins.
   stop()
   try:
     enetInit()
@@ -655,9 +726,13 @@ proc startHost*(port: uint16; playerCount = 1): bool =
     session.error = e.msg
     return false
   session.role = nrHost
+  session.dedicated = dedicated
   session.slot = 0
-  session.playerCount = playerCount
+  session.playerCount = if dedicated: 0 else: playerCount
   session.connected = true
+  sessionFrames = 0'u32
+  if not dedicated:
+    gs.joined[0] = true
   world.burstSink = onHostBurst
   resetTerrainSync()
   result = true
@@ -901,8 +976,11 @@ proc applyState(s: NetState) =
 proc dropPeer(peer: ptr ENetPeer) =
   ## Host: a client left (Bye or disconnect). Frees its slot so the next
   ## joiner can take it; the hero it owned stays down (out of the run).
+  ## A peer that never got a slot (rejected token, or a disconnect before
+  ## Hello) just goes away without touching the party.
   if peer == nil:
     return
+  var removed = false
   for slot, candidate in session.peers:
     if candidate == peer:
       session.peers.del(slot)
@@ -911,7 +989,12 @@ proc dropPeer(peer: ptr ENetPeer) =
       if slot < world.players.len and world.players[slot].obj != nil:
         world.players[slot].down = true
       gs.hudDirty = true
+      removed = true
       break
+  if removed and session.dedicated and session.peers.len == 0:
+    # The party is over: a dedicated server goes back to waiting for the
+    # next group with a fresh cave, a fresh token and no leftover damage.
+    hostRoundResetRequested = true
 
 proc handleControl(peer: ptr ENetPeer; data: string) =
   ## The grid may be larger than an ordinary control message (see
@@ -921,10 +1004,29 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
     return
   case msgKind(data)
   of nmHello:
-    if isHost() and decodeHello(data):
-      # Assign the next free slot and welcome the client.
+    if isHost():
+      var wanted = ""
+      let hellOk = decodeHello(data, wanted)
+      if netDiag:
+        echo "NETDIAG hello ok=", hellOk, " wanted=[", wanted, "] have=[",
+             roomToken, "]"
+      if not hellOk:
+        sendControl(peer, encodeBye())
+        return
+      # Party token check. Empty token on the first join generates one;
+      # after that every joiner must present it.
+      if roomToken.len == 0 and not roomTokenSet:
+        roomToken = generateRoomToken()
+        roomTokenSet = true
+        echo "Net: party token ", roomToken
+      if wanted.len > 0 and wanted != roomToken:
+        echo "Net: rejected join with wrong token"
+        sendControl(peer, encodeBye())
+        return
+      # Assign the next free slot and welcome the client. A dedicated
+      # server has no local hero, so slot 0 is available too.
       var slot = -1
-      for candidate in 1 ..< NetMaxPeers:
+      for candidate in (if session.dedicated: 0 else: 1) ..< NetMaxPeers:
         if not session.peers.hasKey(candidate):
           slot = candidate
           break
@@ -945,7 +1047,8 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         levelCount: uint8(clamp(gs.levelCount, 0, 255)),
         lives: uint8(clamp(gs.runLives[slot], 0, 255)),
         diamondScore: uint16(clamp(gs.diamondScore, 0, 65535)),
-        timeBonusPerSecond: uint16(clamp(gs.timeBonusPerSecond, 0, 65535)))))
+        timeBonusPerSecond: uint16(clamp(gs.timeBonusPerSecond, 0, 65535)),
+        room: roomToken)))
       # This peer has no terrain baseline yet: the diff pass sends it the
       # full grid on the next tick.
       session.terrainAcked[slot] = false
@@ -956,6 +1059,13 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         session.slot = int(welcome.slot)
         session.playerCount = int(welcome.playerCount)
         session.connected = true
+        sessionFrames = 0'u32
+        if welcome.room.len > 0:
+          roomToken = welcome.room
+          if clientRoom.len == 0:
+            # We were the first to join: this is OUR party token, share it
+            # out-of-band so the others can join the same party.
+            session.pendingText.add("Party token: " & roomToken)
         # Match the host's cave before its terrain grid arrives: the grid
         # is applied against worldW/worldH.
         if int(welcome.levelIndex) != gs.levelIndex:
@@ -1079,6 +1189,7 @@ proc pollEvents*(deltaTime: float32) =
   if session.host == nil:
     return
   session.connectStarted += deltaTime
+  inc sessionFrames
   if netLagTicks > 0:
     # Release messages whose simulated latency has elapsed.
     inc lagClock
@@ -1103,7 +1214,7 @@ proc pollEvents*(deltaTime: float32) =
     of eeConnect:
       if isClient():
         session.connected = true
-        discard session.peer.send(encodeHello(), channel = ControlChannel,
+        discard session.peer.send(encodeHello(clientRoom), channel = ControlChannel,
                                   reliable = true)
       elif isHost():
         discard # slot assignment happens on Hello

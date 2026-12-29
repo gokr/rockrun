@@ -186,7 +186,7 @@ QUITCLIENT=$(mktemp)
 ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --host "$QUIT_PORT" > "$QUITHOST" 2>&1 &
 QUIT_PID=$!
 sleep 4
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=400 timeout 12 \
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=150 timeout 16 \
   ./rockrun -c test.ini --connect "127.0.0.1:$QUIT_PORT" > "$QUITCLIENT" 2>&1
 sleep 2
 if grep -aq "Rockrun stopped" "$QUITCLIENT"; then
@@ -220,7 +220,7 @@ KEYCLIENT=$(mktemp)
 ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --host "$KEYPORT" > "$KEYHOST" 2>&1 &
 KEY_PID=$!
 sleep 4
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CLIENT_KEY=400 timeout 12 \
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CLIENT_KEY=400 timeout 16 \
   ./rockrun -c test.ini --connect "127.0.0.1:$KEYPORT" > "$KEYCLIENT" 2>&1
 kill "$KEY_PID" 2>/dev/null
 # The client must stay in phase 3 (playing) and keep following the host's

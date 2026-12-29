@@ -789,7 +789,11 @@ proc appendPlayer*(index: int; character: int; lives: int;
 
 proc spawnPlayers*(): bool =
   ## Instantiates one hero object per joined player (`gs.playerCount`)
-  ## using the first spawn points of the level.
+  ## using the first spawn points of the level. A dedicated server has no
+  ## local player (`gs.playerCount == 0`), so it spawns none: hero objects
+  ## are created as clients join (world.appendPlayer).
+  if gs.playerCount == 0:
+    return true
   if playerSpawns.len < gs.playerCount:
     echo "Level has ", playerSpawns.len, " spawns for ",
          gs.playerCount, " players"

@@ -1,5 +1,6 @@
 # Binaries and build artifacts
 /rockrun
+/rockrun-hl
 /src/rockrun
 /rockrun-test
 *.log

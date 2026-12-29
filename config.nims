@@ -40,7 +40,12 @@ when not defined(windows):
   switch("passL", "-L" & orxLibraryDir)
   when defined(linux) or defined(macosx):
     switch("passL", "-Wl,-rpath," & orxLibraryDir)
-  when defined(release):
+  # -d:headless links the ORX lib built with -D__orxHEADLESS__ (Dummy
+  # display/sound plugins: no window, no GL context, no audio device) -
+  # that is what the dedicated server uses.
+  when defined(headless):
+    switch("passL", "-lorxh")
+  elif defined(release):
     switch("passL", "-lorx")
   elif defined(profile):
     switch("passL", "-lorxp")

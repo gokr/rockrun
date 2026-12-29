@@ -290,6 +290,12 @@ proc runFinalChecksMp() =
   if test.failures.len == 0:
     echo "Rockrun multiplayer checks passed"
 
+var spinHookLogged = false
+
+const headlessBuild* = defined(headless)
+  ## Built with -d:headless: links the ORX Dummy display/sound plugins and
+  ## runs as a dedicated server (no window, no GL, no audio device).
+
 let startupTest = "--startup-test" in commandLineParams()
 let startupTestMp = "--startup-test-mp" in commandLineParams()
 
@@ -342,6 +348,37 @@ proc netHostSpec(): tuple[requested: bool; port: uint16] =
         discard
       return (true, port)
   (false, DefaultNetPort.uint16)
+
+proc netServerSpec(): tuple[requested: bool; port: uint16] =
+  ## --server [PORT]: run as a dedicated headless party server.
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--server":
+      var port = DefaultNetPort.uint16
+      if i + 1 < params.len and not params[i + 1].startsWith("--"):
+        try:
+          port = uint16(parseInt(params[i + 1]))
+        except ValueError:
+          discard
+      return (true, port)
+    if params[i].startsWith("--server="):
+      var port = DefaultNetPort.uint16
+      try:
+        port = uint16(parseInt(params[i].split('=')[1]))
+      except ValueError:
+        discard
+      return (true, port)
+  (false, DefaultNetPort.uint16)
+
+proc tokenSpec(): string =
+  ## --token XXXX: host a party under a fixed token, or join with it.
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--token" and i + 1 < params.len:
+      return params[i + 1]
+    if params[i].startsWith("--token="):
+      return params[i].split('=', 1)[1]
+  ""
 
 proc netClientSpec(): tuple[requested: bool; host: string; port: uint16] =
   let params = commandLineParams()
@@ -910,7 +947,7 @@ proc sendClientInput(deltaTime: float32) =
 
 proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if isActive("Quit") or (net.netQuitTick != 0 and
-      net.currentTick() >= net.netQuitTick):
+      net.sessionAgeFrames() >= net.netQuitTick):
     # netQuitTick is a test hook (ROCKRUN_NET_QUIT=<tick>) that drives the
     # same shutdown path as pressing Esc, so the Bye-on-quit handshake is
     # scriptable.
@@ -924,6 +961,15 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   # snapshots (client) or player inputs (host).
   if net.netActive():
     net.pollEvents(deltaTime)
+  if net.session.error.len > 0 and not net.netActive():
+    # The session just ended (rejected token, host left, timeout): tell
+    # the player why instead of silently going quiet.
+    echo "Net: ", net.session.error
+    if not headlessBuild:
+      ui.showMessage(net.session.error, 4.0)
+      enterPhase(phModeSelect)
+      menu.showMenu()
+    net.session.error = ""
 
   # Pause and restart belong to the host: on a client they would act on a
   # cave it does not own (setEnginePaused would re-enable the simulation
@@ -932,7 +978,7 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   # diffed again).
   let clientKeyFire = net.netClientKeyTick != 0 and
     net.currentTick() == net.netClientKeyTick
-  if (hasBeenActivated("Pause") or clientKeyFire) and
+  if not headlessBuild and (hasBeenActivated("Pause") or clientKeyFire) and
       gs.phase in {phPlaying, phPaused}:
     if net.isClient():
       ui.showSubMessage("Only the host can pause", 1.2)
@@ -946,10 +992,10 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
       enterPhase(phPlaying)
       ui.hideMessages()
 
-  if hasBeenActivated("ToggleFullScreen"):
+  if not headlessBuild and hasBeenActivated("ToggleFullScreen"):
     toggleFullscreen()
 
-  if hasBeenActivated("Restart"):
+  if not headlessBuild and hasBeenActivated("Restart"):
     if net.isClient():
       ui.showSubMessage("Only the host can restart the cave", 1.2)
     elif gs.phase in {phGameOver, phAllComplete}:
@@ -958,11 +1004,11 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
       setEnginePaused(false)
       reloadLevel()
 
-  if hasBeenActivated("TakeScreenshot"):
+  if not headlessBuild and hasBeenActivated("TakeScreenshot"):
     discard screenshots.takeScreenshot()
 
   # Persist the actual pause semantics: the sim only runs when playing.
-  if net.isClient():
+  if net.isClient() and not headlessBuild:
     # A networked client never simulates the shared world: it renders the
     # host's snapshots (applied in net.applyState) and sends its input.
     updateClientFrame(deltaTime)
@@ -999,9 +1045,15 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
          " boulders=", world.boulders.len
 
   if net.isHost() and net.netSpinTest and world.boulders.len > 0:
-    # Test hook: spin one boulder so rotation replication is observable.
+    # TEST HOOK (ROCKRUN_NET_SPIN): spins boulders[0] - in cave 1 that is
+    # the topmost boulder, row 4 col 17 - so rotation replication can be
+    # verified. It looks like a bug in play (one boulder rotating in place
+    # forever); it only happens when the env var is set.
     let b = world.boulders[0]
     if b != nil and not world.isDestroyed(b):
+      if not spinHookLogged:
+        spinHookLogged = true
+        echo "NETDIAG hook: ROCKRUN_NET_SPIN is spinning the topmost boulder"
       discard b.setWorldRotation(b.getWorldRotation() + 0.05'f32)
 
   if net.isHost() and net.netDiagWalk:
@@ -1017,13 +1069,18 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     if menu.handleLobby(deltaTime):
       startRun()
   of phIntro:
-    gs.phaseTimer -= deltaTime
-    if gs.phaseTimer <= 0.0:
-      if test.active:
-        # Scripted tests keep the old flow: straight into playing.
-        enterPhase(phPlaying)
-      else:
-        startCountdown()
+    if net.isHost() and net.session.dedicated and gs.playerCount == 0:
+      # Dedicated server waiting for its first player: the clock must not
+      # run and no countdown should start on an empty cave.
+      gs.phaseTimer = IntroTime
+    else:
+      gs.phaseTimer -= deltaTime
+      if gs.phaseTimer <= 0.0:
+        if test.active or net.session.dedicated:
+          # Scripted tests and the dedicated server go straight into play.
+          enterPhase(phPlaying)
+        else:
+          startCountdown()
   of phCountdown:
     gs.phaseTimer -= deltaTime
     if gs.phaseTimer <= 0.0:
@@ -1054,9 +1111,11 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
         # Dead blink: flashing the corpse on and off at ~10Hz makes the
         # death readable at a glance.
         let blinkOn = int(hero.respawnTimer * 20.0) mod 2 == 0
-        discard hero.obj.enable(blinkOn)
+        if not headlessBuild:
+          discard hero.obj.enable(blinkOn)
         if hero.respawnTimer <= 0.0:
-          discard hero.obj.enable(true)
+          if not headlessBuild:
+            discard hero.obj.enable(true)
           world.respawnPlayer(hero.index)
       if hero.invulnTimer > 0.0:
         hero.invulnTimer = max(0.0'f32, hero.invulnTimer - deltaTime)
@@ -1088,11 +1147,12 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if gs.phase == phPlaying and gs.levelCompleted:
     completeLevel()
 
-  updateDeathFlash(deltaTime)
+  if not headlessBuild:
+    updateDeathFlash(deltaTime)
+    updateCamera(deltaTime)
+    ui.updateUi(deltaTime)
+    music.updateMusic()
   gs.worldClockTime += deltaTime
-  updateCamera(deltaTime)
-  ui.updateUi(deltaTime)
-  music.updateMusic()
   when defined(debugHeartbeat):
     inc startupFrames
     if startupFrames mod 120 == 0:
@@ -1101,6 +1161,23 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
 
   if test.active:
     runTestScript(deltaTime)
+
+  if net.hostRoundResetRequested:
+    # Dedicated server: the last player left, so the next party starts on
+    # a fresh cave with a new token.
+    net.hostRoundResetRequested = false
+    gs.playerCount = 0
+    gs.joined = [false, false, false, false]
+    creatures.clearCreatures()
+    if world.loadWorld(gs.levelIndex):
+      creatures.spawnPending()
+      amoeba.resetAmoeba()
+    net.roomToken = net.generateRoomToken()
+    net.roomTokenSet = true
+    net.hostLevelChanged()
+    echo "Net: party over; waiting with token ", net.roomToken
+    enterPhase(phIntro)
+    gs.phaseTimer = 0.0
 
   if net.isHost():
     inc net.session.tick
@@ -1216,10 +1293,17 @@ proc checkNetProtocol(): bool =
       echo "Startup check failed: net protocol ", what
       inc failures
 
-  # Hello / Welcome
-  check(decodeHello(encodeHello()), "hello roundtrip")
+  # Hello / Welcome (with the party token)
+  var roomOut = ""
+  check(decodeHello(encodeHello("4EKQ"), roomOut) and roomOut == "4EKQ",
+        "hello with room token roundtrip")
+  check(decodeHello(encodeHello(), roomOut) and roomOut == "",
+        "hello without a token roundtrip")
+  check(net.generateRoomToken().len == 4,
+        "party token generator")
   var welcomeOut = NetWelcome(slot: 2, playerCount: 3, levelIndex: 4,
-    levelCount: 5, lives: 3, diamondScore: 100, timeBonusPerSecond: 5)
+    levelCount: 5, lives: 3, diamondScore: 100, timeBonusPerSecond: 5,
+    room: "4EKQ")
   var welcomeIn: NetWelcome
   check(decodeWelcome(encodeWelcome(welcomeOut), welcomeIn) and
         welcomeIn == welcomeOut, "welcome roundtrip")
@@ -1605,44 +1689,45 @@ proc init(): orxSTATUS {.cdecl.} =
     gs.maxPlayers = 4
   gs.playerCount = 1
 
-  mainViewport = viewportCreateFromConfig("MainViewport")
-  if mainViewport == nil:
-    echo "Could not create the main viewport"
-    return STATUS_FAILURE
-  # Second viewport for the HUD: its camera never sees the world (z range),
-  # so it only ever renders the HUD text on top of the game view.
-  hudViewport = viewportCreateFromConfig("HudViewport")
-  if hudViewport == nil:
-    echo "Could not create the HUD viewport"
-    return STATUS_FAILURE
-  mainCamera = getCamera(mainViewport)
-  if mainCamera == nil:
-    echo "Could not fetch the main camera"
-    return STATUS_FAILURE
-  if pushSection("MainCamera").isSuccess:
-    cameraHalfW = getFloat("FrustumWidth") * 0.5'f32
-    cameraHalfH = getFloat("FrustumHeight") * 0.5'f32
-    cameraNear = getFloat("FrustumNear")
-    cameraFar = getFloat("FrustumFar")
-    discard popSection()
-  if cameraHalfW == 0.0:
-    cameraHalfW = 640.0
-    cameraHalfH = 360.0
-  if cameraFar <= cameraNear:
-    cameraNear = 0.0
-    cameraFar = 4.0
+  if not headlessBuild:
+    mainViewport = viewportCreateFromConfig("MainViewport")
+    if mainViewport == nil:
+      echo "Could not create the main viewport"
+      return STATUS_FAILURE
+    # Second viewport for the HUD: its camera never sees the world (z range),
+    # so it only ever renders the HUD text on top of the game view.
+    hudViewport = viewportCreateFromConfig("HudViewport")
+    if hudViewport == nil:
+      echo "Could not create the HUD viewport"
+      return STATUS_FAILURE
+    mainCamera = getCamera(mainViewport)
+    if mainCamera == nil:
+      echo "Could not fetch the main camera"
+      return STATUS_FAILURE
+    if pushSection("MainCamera").isSuccess:
+      cameraHalfW = getFloat("FrustumWidth") * 0.5'f32
+      cameraHalfH = getFloat("FrustumHeight") * 0.5'f32
+      cameraNear = getFloat("FrustumNear")
+      cameraFar = getFloat("FrustumFar")
+      discard popSection()
+    if cameraHalfW == 0.0:
+      cameraHalfW = 640.0
+      cameraHalfH = 360.0
+    if cameraFar <= cameraNear:
+      cameraNear = 0.0
+      cameraFar = 4.0
 
-  if not ui.initUi():
-    return STATUS_FAILURE
-  when defined(debugHud):
-    discard objectCreateFromConfig("DebugSquare")
+    if not ui.initUi():
+      return STATUS_FAILURE
+    when defined(debugHud):
+      discard objectCreateFromConfig("DebugSquare")
 
-  audioObject = objectCreateFromConfig("AudioSource")
-  if audioObject == nil:
-    echo "Could not create the audio source"
-    return STATUS_FAILURE
-  if not menu.initMenu():
-    return STATUS_FAILURE
+    audioObject = objectCreateFromConfig("AudioSource")
+    if audioObject == nil:
+      echo "Could not create the audio source"
+      return STATUS_FAILURE
+    if not menu.initMenu():
+      return STATUS_FAILURE
 
   resetRun()
   resetCharacters()
@@ -1652,6 +1737,16 @@ proc init(): orxSTATUS {.cdecl.} =
     test = TestScript(active: true, mp: startupTestMp)
     if not runConfigChecks():
       return STATUS_FAILURE
+  let hostSpec = netHostSpec()
+  let clientSpec = netClientSpec()
+  let serverSpec = netServerSpec()
+  let token = tokenSpec()
+  # A dedicated server has no local player: load the cave with zero heroes
+  # (they are created as clients join) and hold the clock until the first
+  # one does, so a party starts on a fresh cave.
+  if serverSpec.requested:
+    gs.playerCount = 0
+    gs.joined = [false, false, false, false]
   let initialLevel = clamp(requestedLevel(), 0, max(0, gs.levelCount - 1))
   gs.levelIndex = initialLevel
   if not world.loadWorld(initialLevel):
@@ -1659,9 +1754,33 @@ proc init(): orxSTATUS {.cdecl.} =
     return STATUS_FAILURE
   creatures.spawnPending()
   amoeba.resetAmoeba()
-  let hostSpec = netHostSpec()
-  let clientSpec = netClientSpec()
-  if hostSpec.requested:
+  if token.len > 0:
+    net.roomToken = token
+    net.roomTokenSet = true
+    net.clientRoom = token
+  if serverSpec.requested:
+    # Dedicated party server: no local player, no window, no audio. It just
+    # runs the cave and serves snapshots to whoever joins with the token.
+    if not headlessBuild:
+      echo "Net: --server needs a headless build (nim c -d:headless build)"
+      return STATUS_FAILURE
+    if net.roomToken.len == 0:
+      # A party token is generated for every server start (or taken from
+      # --token); the first joiner is told what it is, and the server log
+      # shows it too.
+      net.roomToken = net.generateRoomToken()
+      net.roomTokenSet = true
+    if net.startHost(serverSpec.port, dedicated = true):
+      echo "Net: dedicated server on port ", serverSpec.port,
+           " token ", net.roomToken
+      # Waiting for the first player: the cave is loaded but the clock must
+      # not run (and no phase countdown) until somebody joins.
+      enterPhase(phIntro)
+      gs.phaseTimer = 0.0
+    else:
+      echo "Net: could not host: ", net.session.error
+      return STATUS_FAILURE
+  elif hostSpec.requested:
     if net.startHost(hostSpec.port):
       gs.playerCount = 1
       gs.joined[0] = true
@@ -1719,8 +1838,9 @@ proc exit() {.cdecl.} =
   if coreClock != nil:
     discard unregister(coreClock, updateGame, nil)
   discard unregisterContactHandler()
-  music.stopMusic()
-  menu.cleanupMenu()
+  if not headlessBuild:
+    music.stopMusic()
+    menu.cleanupMenu()
   echo "Rockrun stopped"
 
 proc bootstrap(): orxSTATUS {.cdecl.} =

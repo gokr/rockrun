@@ -46,17 +46,25 @@ proc initUi*(): bool =
 
 proc showMessage*(text: string; duration: float32) =
   ## Big centered headline, hidden after `duration` (<= 0 keeps it).
+  ## A dedicated server has no HUD objects at all (initUi is not called), so
+  ## every entry point below tolerates a nil object.
+  if messageObject == nil:
+    return
   discard messageObject.setTextString(text)
   discard messageObject.enable(true)
   messageTimer = duration
 
 proc showSubMessage*(text: string; duration: float32) =
   ## Small centered sub headline.
+  if subMessageObject == nil:
+    return
   discard subMessageObject.setTextString(text)
   discard subMessageObject.enable(true)
   subMessageTimer = duration
 
 proc hideMessages*() =
+  if messageObject == nil or subMessageObject == nil:
+    return
   discard messageObject.enable(false)
   discard subMessageObject.enable(false)
   messageTimer = 0.0
@@ -64,6 +72,9 @@ proc hideMessages*() =
 
 proc updateUi*(deltaTime: float32) =
   ## Refreshes the HUD text when marked dirty and ages messages.
+  ## A headless dedicated server creates no HUD objects at all.
+  if scoreObject == nil:
+    return
   if messageTimer > 0.0:
     messageTimer -= deltaTime
     if messageTimer <= 0.0:
