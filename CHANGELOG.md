@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--help` / `-h`: prints all options (display, network, game, testing)
+  and controls, then exits before ORX opens a window.
 - **Networked multiplayer** (host-authoritative listen server): run
   `rockrun --host [PORT]` on one machine and `rockrun --connect
   HOST[:PORT]` on the others (up to four players). The host owns the
@@ -25,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Client-side Pause/Restart desynced the cave.** On a client those keys
+  acted locally: `setEnginePaused(false)` re-enabled the physics simulation
+  the client disables on purpose, and `reloadLevel()` reloaded the cave
+  from the local level definition - undoing every dug cell, because the
+  host's terrain shadow was unchanged and it never diffed them again. They
+  now show "Only the host can pause / restart the cave".
+- **Quitting left a ghost hero.** The session was never torn down on exit,
+  so `Bye` was never sent and the host waited for the ENet timeout. A
+  client's `Bye` now drops its slot immediately (and no longer stops the
+  whole session, which was a bug in the first cut of this fix), and a
+  host's `Bye` tells the clients the game is over.
 - **Heroes were effectively invincible: the crush rule read stale speeds.**
   Boulder/hero contacts are queued during the physics step and drained a
   frame later, by which time Box2D's solver has already zeroed the landing

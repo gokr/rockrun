@@ -150,22 +150,99 @@ CRUSH_PORT=$((PORT + 1))
 CRUSHHOST=$(mktemp)
 CRUSHCLIENT=$(mktemp)
 ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CRUSH=240 ROCKRUN_NET_CRUSH_SLOT=1 \
+  ROCKRUN_NET_CRUSH_LIVES=1 \
   ./rockrun -c test.ini --host "$CRUSH_PORT" > "$CRUSHHOST" 2>&1 &
 CRUSH_PID=$!
 sleep 4
 ROCKRUN_NET_DIAG=1 timeout 12 \
   ./rockrun -c test.ini --connect "127.0.0.1:$CRUSH_PORT" > "$CRUSHCLIENT" 2>&1
 kill "$CRUSH_PID" 2>/dev/null
-died=$(grep -a "heroLives" "$CRUSHHOST" |
-  sed -n 's/.*heroLives=.*1:\([0-9]*\):.*/\1/p' | tail -1)
-if [ -n "$died" ] && [ "$died" -lt 3 ]; then
-  echo "  [OK] boulder crush killed the client's hero (lives 3 -> $died)"
+# The victim was forced to its last life (ROCKRUN_NET_CRUSH_LIVES=1), so a
+# successful crush leaves it out of lives: "1:nil" in the host diagnostic.
+if grep -a "heroLives" "$CRUSHHOST" | tail -1 | grep -q "1:nil"; then
+  echo "  [OK] boulder crush killed the client's hero (last life -> out)"
 else
-  echo "  [FAIL] the client's hero was not crushed (lives=$died)"
-  tail -5 "$CRUSHHOST"
+  echo "  [FAIL] the client's hero was not crushed"
+  grep -a "heroLives" "$CRUSHHOST" | tail -2
+  fail=1
+fi
+# The killed hero was on its last life: the host destroys its object, and
+# the client has to drop its sprite too (otherwise a ghost hero stays).
+if grep -a "heroObjs=" "$CRUSHCLIENT" | tail -1 | grep -q "1=nil"; then
+  echo "  [OK] client removed the out-of-lives hero (no ghost sprite)"
+else
+  echo "  [FAIL] client kept a ghost sprite for the dead hero"
   fail=1
 fi
 rm -f "$CRUSHHOST" "$CRUSHCLIENT"
+
+# Leaving must be immediate and harmless: a client that quits sends Bye, so
+# the host drops the slot within a tick and keeps hosting. It used to stop
+# the whole session on a client Bye, and before that waited for the ENet
+# timeout and left a ghost hero.
+QUIT_PORT=$((PORT + 2))
+QUITHOST=$(mktemp)
+QUITCLIENT=$(mktemp)
+ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --host "$QUIT_PORT" > "$QUITHOST" 2>&1 &
+QUIT_PID=$!
+sleep 4
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=400 timeout 12 \
+  ./rockrun -c test.ini --connect "127.0.0.1:$QUIT_PORT" > "$QUITCLIENT" 2>&1
+sleep 2
+if grep -aq "Rockrun stopped" "$QUITCLIENT"; then
+  echo "  [OK] client quit cleanly (Bye path)"
+else
+  echo "  [FAIL] client did not run its shutdown path"
+  fail=1
+fi
+if grep -a "peers=" "$QUITHOST" | tail -1 | grep -q "peers=0"; then
+  echo "  [OK] host dropped the quit client's slot at once"
+else
+  echo "  [FAIL] host never dropped the quit client"
+  tail -3 "$QUITHOST"
+  fail=1
+fi
+if kill -0 "$QUIT_PID" 2>/dev/null; then
+  echo "  [OK] host survived the client quitting"
+else
+  echo "  [FAIL] host exited when the client quit"
+  fail=1
+fi
+kill "$QUIT_PID" 2>/dev/null
+rm -f "$QUITHOST" "$QUITCLIENT"
+
+# A client pressing Pause (or Restart) must not act locally: it used to
+# re-enable the physics simulation it disables on purpose and reload the
+# cave from the local level definition, undoing dug cells for good.
+KEYPORT=$((PORT + 3))
+KEYHOST=$(mktemp)
+KEYCLIENT=$(mktemp)
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --host "$KEYPORT" > "$KEYHOST" 2>&1 &
+KEY_PID=$!
+sleep 4
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CLIENT_KEY=400 timeout 12 \
+  ./rockrun -c test.ini --connect "127.0.0.1:$KEYPORT" > "$KEYCLIENT" 2>&1
+kill "$KEY_PID" 2>/dev/null
+# The client must stay in phase 3 (playing) and keep following the host's
+# terrain after the key press.
+after=$(grep -a "client snapshots=" "$KEYCLIENT" | sed -n 's/.*tick=\([0-9]*\) phase=\([0-9]*\).*/\1 \2/p' | awk '$1 > 400')
+if echo "$after" | grep -q " 3$"; then
+  echo "  [OK] client Pause/Restart does not act locally (stays in play)"
+else
+  echo "  [FAIL] client Pause/Restart changed its own state"
+  echo "$after" | tail -3
+  fail=1
+fi
+# The last sand count on the client must still match the host's last one.
+host_sand=$(grep -a "NETDIAG host" "$KEYHOST" | tail -1 | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
+client_sand=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
+if [ -n "$host_sand" ] && [ -n "$client_sand" ] && [ "$host_sand" = "$client_sand" ]; then
+  echo "  [OK] client terrain still tracks the host after the key (sand=$client_sand)"
+else
+  echo "  [FAIL] client terrain diverged after the key (host=$host_sand client=$client_sand)"
+  fail=1
+fi
+rm -f "$KEYHOST" "$KEYCLIENT"
 
 if [ "$fail" -ne 0 ]; then
   echo

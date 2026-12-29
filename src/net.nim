@@ -67,6 +67,7 @@ type
     fxSent*: int
     fxReceived*: int
     terrainDiffs*: int
+    clientKeyBlocked*: int
     ## Host side: remote peers and the slot each plays.
     peers*: Table[int, ptr ENetPeer]
     ## Slots whose peer has the full terrain grid for the current cave.
@@ -282,6 +283,15 @@ proc hostCrushProbe*() =
   let hero = world.players[slot]
   let hp = hero.obj.getWorldPosition()
   let boulder = world.boulders[0]
+  # ROCKRUN_NET_CRUSH_LIVES=<n> sets the victim's lives first, so one crush
+  # can take the last life (the out-of-lives path).
+  let forcedLives = getEnv("ROCKRUN_NET_CRUSH_LIVES", "")
+  if forcedLives != "":
+    try:
+      world.players[slot].lives = parseInt(forcedLives)
+      gs.runLives[slot] = parseInt(forcedLives)
+    except ValueError:
+      discard
   discard boulder.setWorldPosition(newVector(hp.fX, hp.fY - 20.0'f32,
                                              world.BoulderZ))
   discard boulder.setSpeed(newVector(0.0'f32, 420.0'f32, 0.0'f32))
@@ -293,6 +303,17 @@ proc hostCrushProbe*() =
        " respawn=", hero.respawnTimer, " down=", hero.down,
        " heroPos=", hp.fX, ",", hp.fY,
        " boulderKind=", objectKind(boulder), " mass=", boulder.getMass()
+
+let netClientKeyTick* = (block:
+  let v = getEnv("ROCKRUN_NET_CLIENT_KEY")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: on a client, fire the Pause key once at this tick.
+
+let netQuitTick* = (block:
+  let v = getEnv("ROCKRUN_NET_QUIT")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: quit (the same path as pressing Esc) once the world reaches
+  ## this tick, so the Bye-on-quit handshake can be scripted.
 
 let netSpinTest* = getEnv("ROCKRUN_NET_SPIN") != ""
   ## ROCKRUN_NET_SPIN=1 rotates a boulder on the host every tick so the
@@ -310,14 +331,34 @@ proc netActive*(): bool {.inline.} =
 proc isHost*(): bool {.inline.} = session.role == nrHost
 proc isClient*(): bool {.inline.} = session.role == nrClient
 
+proc currentTick*(): uint32 {.inline.} =
+  ## The world tick, on either side: the host's own counter, or (client)
+  ## the tick of the last snapshot it applied.
+  if isHost(): session.tick else: session.lastStateTick
+
 proc stop*() =
-  ## Tears the session down and frees the ENet host.
+  ## Tears the session down and frees the ENet host. Tells the far side
+  ## first: a client sends Bye so the host drops it at once instead of
+  ## waiting for the ENet timeout, and a host sends Bye to every client.
+  if session.host != nil:
+    let bye = encodeBye()
+    var peers: seq[ptr ENetPeer]
+    if session.peer != nil:
+      peers.add(session.peer)
+    for _, peer in session.peers:
+      peers.add(peer)
+    for peer in peers:
+      discard peer.send(bye, channel = ControlChannel, reliable = true)
+    # Flush BEFORE disconnecting: disconnectNow resets the peer and drops
+    # whatever is still queued, so the Bye would never reach the wire.
+    if peers.len > 0:
+      session.host.flush()
+      for peer in peers:
+        peer.disconnectNow()
   resetClientEntities()
   world.burstSink = nil
   pendingFx.setLen(0)
   if session.host != nil:
-    if session.peer != nil:
-      disconnectNow(session.peer)
     session.host.close()
     session.host = nil
   session = NetSession()
@@ -352,6 +393,16 @@ proc buildState*(tick: uint32): NetState =
 
   for hero in world.players:
     if hero.obj == nil:
+      # Out of lives: the game destroyed the hero object (world.killPlayer),
+      # so there is no position to send. It still has to appear in the
+      # snapshot, otherwise the client keeps drawing its last sprite
+      # forever - a ghost hero standing in the cave.
+      if hero.index >= 0 and hero.index < 4:
+        result.heroes.add(NetHero(
+          index: uint8(hero.index),
+          character: uint8(clamp(hero.character, 0, 3)),
+          lives: 0'u8,
+          flags: NetHeroFlagDown))
       continue
     let position = hero.obj.getWorldPosition()
     let speed = hero.obj.getSpeed()
@@ -593,6 +644,16 @@ proc heroPositions(s: NetState): string =
     result.add(",")
     result.add($(dequantise(hero.y).int))
 
+proc liveHeroObjects(): string =
+  ## Client: which slots still have a hero sprite ("0=obj 1=nil").
+  result = ""
+  for hero in world.players:
+    if result.len > 0:
+      result.add(" ")
+    result.add($hero.index & "=" &
+               (if hero.obj != nil and not world.isDestroyed(hero.obj): "obj"
+                else: "nil"))
+
 proc emitClientDiag() =
   ## Client diagnostic, end of frame.
   if not clientDiagPending or not isClient():
@@ -605,7 +666,8 @@ proc emitClientDiag() =
        " localPlayers=", world.players.len,
        " liveBoulders=", world.boulders.len, " liveGems=", world.gems.len,
        " trackB=", clientBoulders.len, " trackG=", clientGems.len,
-       " slot=", session.slot, " heroes:", heroPositions(s),
+       " slot=", session.slot, " heroObjs=", liveHeroObjects(),
+       " heroes:", heroPositions(s),
        " fxRecv=", session.fxReceived,
        " sand=", world.sandCellCount(),
        " grains=", world.totalGrainCount(),
@@ -649,6 +711,16 @@ proc applyState(s: NetState) =
     if index >= world.players.len:
       continue
     var hero = addr world.players[index]
+    if (netHero.flags and NetHeroFlagDown) != 0 and
+        int(netHero.lives) == 0:
+      # Out of lives on the host: it has no hero object any more, so the
+      # client must drop its own instead of leaving a ghost sprite.
+      if hero.obj != nil and not world.isDestroyed(hero.obj):
+        world.destroyObject(hero.obj)
+        hero.obj = nil
+      hero.down = true
+      hero.lives = 0
+      continue
     if hero.obj == nil:
       continue
     discard hero.obj.setWorldPosition(newVector(
@@ -681,6 +753,21 @@ proc applyState(s: NetState) =
 # ---------------------------------------------------------------------------
 # Message dispatch
 # ---------------------------------------------------------------------------
+
+proc dropPeer(peer: ptr ENetPeer) =
+  ## Host: a client left (Bye or disconnect). Frees its slot so the next
+  ## joiner can take it; the hero it owned stays down (out of the run).
+  if peer == nil:
+    return
+  for slot, candidate in session.peers:
+    if candidate == peer:
+      session.peers.del(slot)
+      session.terrainAcked.del(slot)
+      gs.joined[slot] = false
+      if slot < world.players.len and world.players[slot].obj != nil:
+        world.players[slot].down = true
+      gs.hudDirty = true
+      break
 
 proc handleControl(peer: ptr ENetPeer; data: string) =
   ## The grid may be larger than an ordinary control message (see
@@ -789,8 +876,13 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
       if decodeEvent(data, text, duration):
         session.pendingText.add(text)
   of nmBye:
-    session.error = "host closed the session"
-    stop()
+    if isClient():
+      # The host is leaving: the session is over for us too.
+      session.error = "host closed the session"
+      stop()
+    elif isHost():
+      # One client left on its own: drop that peer's slot, keep hosting.
+      dropPeer(peer)
   else:
     discard
 
@@ -851,13 +943,7 @@ proc pollEvents*(deltaTime: float32) =
         session.error = "disconnected from host"
         stop()
       elif isHost():
-        for slot, peer in session.peers:
-          if peer == event.peer:
-            session.peers.del(slot)
-            gs.joined[slot] = false
-            if slot < world.players.len:
-              world.players[slot].down = true
-            break
+        dropPeer(event.peer)
     of eeNone:
       discard
   # Reliable control traffic is flushed at the end of the frame.

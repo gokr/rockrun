@@ -836,7 +836,11 @@ proc sendClientInput() =
   net.captureLocalInput(direction.x, direction.y)
 
 proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
-  if isActive("Quit"):
+  if isActive("Quit") or (net.netQuitTick != 0 and
+      net.currentTick() >= net.netQuitTick):
+    # netQuitTick is a test hook (ROCKRUN_NET_QUIT=<tick>) that drives the
+    # same shutdown path as pressing Esc, so the Bye-on-quit handshake is
+    # scriptable.
     setEnginePaused(false)
     discard eventSendShort(EVENT_TYPE_SYSTEM, SYSTEM_EVENT_CLOSE.orxU32)
     return
@@ -848,9 +852,18 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if net.netActive():
     net.pollEvents(deltaTime)
 
-  if hasBeenActivated("Pause") and
+  # Pause and restart belong to the host: on a client they would act on a
+  # cave it does not own (setEnginePaused would re-enable the simulation
+  # the client disables on purpose, and reloadLevel would reload the cave
+  # from the local level definition, undoing every dug cell the host never
+  # diffed again).
+  let clientKeyFire = net.netClientKeyTick != 0 and
+    net.currentTick() == net.netClientKeyTick
+  if (hasBeenActivated("Pause") or clientKeyFire) and
       gs.phase in {phPlaying, phPaused}:
-    if gs.phase == phPlaying:
+    if net.isClient():
+      ui.showSubMessage("Only the host can pause", 1.2)
+    elif gs.phase == phPlaying:
       setEnginePaused(true)
       enterPhase(phPaused)
       ui.showMessage("PAUSED", 0.0)
@@ -864,7 +877,9 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     toggleFullscreen()
 
   if hasBeenActivated("Restart"):
-    if gs.phase in {phGameOver, phAllComplete}:
+    if net.isClient():
+      ui.showSubMessage("Only the host can restart the cave", 1.2)
+    elif gs.phase in {phGameOver, phAllComplete}:
       startRun()
     elif gs.phase in {phPlaying, phPaused}:
       setEnginePaused(false)
@@ -1576,6 +1591,11 @@ proc run(): orxSTATUS {.cdecl.} =
   result = STATUS_SUCCESS
 
 proc exit() {.cdecl.} =
+  # Tell the other side we are leaving before the clock/renderer go away,
+  # otherwise a dropped client lingers as a ghost hero until ENet times it
+  # out.
+  if net.netActive():
+    net.stop()
   if coreClock != nil:
     discard unregister(coreClock, updateGame, nil)
   discard unregisterContactHandler()
@@ -1605,7 +1625,48 @@ proc bootstrap(): orxSTATUS {.cdecl.} =
   echo "Could not find Rockrun data directory"
   result = STATUS_FAILURE
 
+const HelpText = """
+Rockrun - a physics-driven Boulder Dash successor.
+
+Usage: rockrun [options]
+
+Display
+  --resolution WIDTHxHEIGHT   start windowed at an explicit size
+                              (e.g. 1920x1080); default is 1280x720
+  --fullscreen                start fullscreen in the monitor's native mode
+
+Networked multiplayer
+  --host [PORT]               host a listen server and play slot 1
+                              (port defaults to 7890)
+  --connect HOST[:PORT]       join a host as the next free slot
+                              (e.g. --connect 192.168.1.20:7890)
+
+Game
+  --level N                   start the run on cave N (1-based)
+  --sand                      enable experimental loose sand: boulders
+                              press refined grains loose so thin dirt can
+                              collapse under their weight
+
+Testing
+  --startup-test              run the scripted single-player test and exit
+  --startup-test-mp           run the scripted multiplayer test and exit
+  --help, -h                  show this text and exit
+
+Controls: WASD (P1), arrows (P2), IJKL (P3), TGFH or numpad (P4),
+Space/Start pause, R/Y restart cave, Enter/A confirm, F12 screenshot,
+F11 fullscreen, Esc quits. Controllers are mapped per player slot.
+"""
+
+proc wantsHelp(): bool =
+  ## --help / -h: print the options and exit before ORX opens a window.
+  for param in commandLineParams():
+    if param == "--help" or param == "-h":
+      return true
+
 when isMainModule:
+  if wantsHelp():
+    echo HelpText
+    quit(0)
   if setBootstrap(bootstrap).isFailure:
     quit("Could not register the bootstrap callback")
   execute(init, run, exit)

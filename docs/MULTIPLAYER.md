@@ -164,6 +164,12 @@ round-trips every message type and completes a real two-host ENet
 handshake (`net.runNetSelfTest`). `ROCKRUN_NET_DIAG=1` prints snapshot
 and event diagnostics.
 
+Pause and restart belong to the host: a client pressing those keys gets
+"Only the host can..." instead of acting on a cave it does not own.
+Leaving sends `Bye`, so the host frees the slot at once (a host leaving
+tells its clients the session is over); an out-of-lives hero stays in the
+snapshot as a down hero with 0 lives so the client drops its sprite.
+
 Not done yet: prediction/rollback of the local hero (movement currently
 round-trips through the host), interest management, a LAN discovery
 lobby, in-game UI for hosting/joining (the flags are CLI-only), and
