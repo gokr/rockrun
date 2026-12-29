@@ -21,7 +21,7 @@ p{color:#dadbe0}
 .pitch .tribute{font-size:clamp(15px,1.1vw,18px);color:#dadbe0}
 .tribute a{color:#ffba32;text-underline-offset:3px}
 .tribute a:hover{color:#fff3e4}
-.actions{gap:15px;margin-top:30px}
+.actions{gap:15px;margin-top:30px;flex-wrap:wrap}
 .actions a{background:#171c26;border:2px solid #fff4db80;border-radius:9px;padding:16px 21px;box-shadow:0 5px #09090d}
 .actions .cta{color:#231309;text-shadow:none;background:linear-gradient(#ffcf47,#ff9e1d);border-color:#ffdc76;box-shadow:0 5px #b84410}
 .actions a:hover{transform:translateY(-3px);filter:brightness(1.12)}
