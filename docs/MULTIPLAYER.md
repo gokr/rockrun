@@ -94,9 +94,15 @@ Design (see `src/net.nim`, `src/netproto.nim`):
   directions share the unreliable channel (input up, snapshots down).
 - **Snapshot.** The host packs the whole world every tick: heroes
   (slot, miner, animation, flags, lives, position, velocity, timers),
-  boulders (stable id, size, position, velocity), gems, creatures, exit,
-  plus score/quota/time/phase/flags. A full cave is a few hundred bytes
+  boulders (stable id, size, position, velocity, **rotation and angular
+  velocity** - without those the client showed stones sliding without
+  spinning), gems, creatures, exit, plus score/quota/time/phase/flags. A full cave is a few hundred bytes
   (Level 1: 430 bytes), well below `NetMaxMessageSize`.
+- **The full terrain grid has its own size limit** (`NetMaxTerrainMessageSize`
+  = 64 KB): with 4-byte cell codes Level 9 (88x50) needs ~17.6 KB, far
+  above the 8 KB snapshot cap. ENet fragments and reassembles the reliable
+  packet, so the grid just needs the bigger allowance; the per-tick diff is
+  capped separately at `NetMaxTerrainChanges` (~1.5 KB).
 - **Entity identity.** The host hands out monotonic ids per object
   (`entityId`, tables pruned as objects die), because a destroyed body's
   pointer can be reused by the allocator and would otherwise alias a

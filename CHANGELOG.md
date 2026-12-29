@@ -25,6 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **One fine grain vanished per refined sand cell on network clients.**
+  The `TerrainGrainBit` marker was 0x100, which collides with grain slot 8
+  (`1 shl 8`), so an intact cell encoded as 0xFFFF and the client decoded
+  it as 15 grains. The collision also made the value identical on both
+  sides, so the terrain diff never corrected it. Terrain cells are 32-bit
+  now with the marker at bit 16.
+- **Boulders did not rotate on network clients.** The snapshot carried
+  position and velocity only; it now also carries the world rotation and
+  angular velocity, which the client applies with `setWorldRotation` /
+  `setAngularVelocity`.
+- **The full terrain grid overflowed the message cap for big caves.**
+  With 4-byte cell codes Level 9 (88x50) needs ~17.6 KB against the 8 KB
+  snapshot limit, so a client joining a large cave got no grid at all.
+  The grid now has its own 64 KB limit (`NetMaxTerrainMessageSize`) and
+  ENet fragments it reliably.
 - **Fine sand was removed in the wrong order on network clients.** The
   terrain grid carried only a grain *count* per cell, so the client
   deleted an arbitrary subset (its last entries, i.e. bottom-up) instead

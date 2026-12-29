@@ -290,6 +290,17 @@ proc parseHostPort(spec: string; defaultPort: uint16):
       except ValueError:
         discard
 
+proc requestedLevel(): int =
+  ## --level N (1-based) starts the run on that cave; 0 = default (first).
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--level" and i + 1 < params.len:
+      try:
+        return max(0, parseInt(params[i + 1]) - 1)
+      except ValueError:
+        return 0
+  result = 0
+
 proc netHostSpec(): tuple[requested: bool; port: uint16] =
   let params = commandLineParams()
   for i in 0 ..< params.len:
@@ -469,7 +480,9 @@ proc startRun() =
   resetRun()
   menu.hideMenu()
   creatures.clearCreatures()
-  if not world.loadWorld(0):
+  let startLevel = clamp(requestedLevel(), 0, max(0, gs.levelCount - 1))
+  gs.levelIndex = startLevel
+  if not world.loadWorld(startLevel):
     return
   creatures.spawnPending()
   amoeba.resetAmoeba()
@@ -880,6 +893,12 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     net.clientFlush()
     return
 
+  if net.isHost() and net.netSpinTest and world.boulders.len > 0:
+    # Test hook: spin one boulder so rotation replication is observable.
+    let b = world.boulders[0]
+    if b != nil and not world.isDestroyed(b):
+      discard b.setWorldRotation(b.getWorldRotation() + 0.05'f32)
+
   if net.isHost() and net.netDiagWalk:
     # Test hook: the host hero walks right (and digs) so the terrain-diff
     # path can be exercised without a human at the keyboard.
@@ -1106,9 +1125,12 @@ proc checkNetProtocol(): bool =
         levelIndex == 3 and playerCount == 2, "levelStart roundtrip")
   # Terrain cells are 16-bit now: the low byte is the kind and the high
   # byte the fine-grain bitmask for refined sand.
-  let grid = @[0'u16, 1, 2, 3, 4, 0x100'u16 or 0x0005'u16, 0x100'u16 or 0xAAAA'u16,
-               3, 4, 0, 1, 2]
-  var gridOut: seq[uint16]
+  # Cells are 32-bit: kind in the low byte, grain mask below bit 16, and
+  # TerrainGrainBit (0x10000) marking a refined cell. A 16-bit code could
+  # not hold 16 mask bits plus a marker without a collision.
+  let grid = @[0'u32, 1, 2, 3, 4, 0x10000'u32 or 0x0005'u32,
+               TerrainGrainBit or 0xFFFF'u32, 3, 4, 0, 1, 2]
+  var gridOut: seq[uint32]
   var gridW, gridH: int
   check(decodeTerrain(encodeTerrain(grid, 4, 3), gridOut, gridW, gridH) and
         gridOut == grid and gridW == 4 and gridH == 3, "terrain roundtrip")
@@ -1119,9 +1141,10 @@ proc checkNetProtocol(): bool =
         "event roundtrip")
 
   # Terrain diff
-  var changesOut = @[NetCellChange(index: 0'u16, code: 0'u16),
-                     NetCellChange(index: 1299'u16, code: 3'u16),
-                     NetCellChange(index: 5'u16, code: 0x100'u16 or 0x0F0F'u16)]
+  var changesOut = @[NetCellChange(index: 0'u16, code: 0'u32),
+                     NetCellChange(index: 1299'u16, code: 3'u32),
+                     NetCellChange(index: 5'u16,
+                                   code: TerrainGrainBit or 0x0F0F'u32)]
   var changesIn: seq[NetCellChange]
   check(decodeTerrainDiff(encodeTerrainDiff(changesOut), changesIn) and
         changesIn == changesOut, "terrain diff roundtrip")
@@ -1491,7 +1514,9 @@ proc init(): orxSTATUS {.cdecl.} =
     test = TestScript(active: true, mp: startupTestMp)
     if not runConfigChecks():
       return STATUS_FAILURE
-  if not world.loadWorld(0):
+  let initialLevel = clamp(requestedLevel(), 0, max(0, gs.levelCount - 1))
+  gs.levelIndex = initialLevel
+  if not world.loadWorld(initialLevel):
     echo "Could not load the first level"
     return STATUS_FAILURE
   creatures.spawnPending()

@@ -46,6 +46,8 @@ type
     kind*: uint8 ## 0 small, 1 classic, 2 big, 3 huge
     x*, y*: int16
     vx*, vy*: float32
+    angle*: float32 ## world rotation in radians
+    spin*: float32 ## angular velocity
 
   NetGem* = object
     id*: uint32
@@ -290,28 +292,29 @@ proc decodeLevelStart*(data: string; levelIndex: var uint8;
 # Terrain grid (host -> client, reliable, only when it changes)
 # ---------------------------------------------------------------------------
 
-proc encodeTerrain*(grid: openArray[uint16]; width, height: int): string =
-  ## One 16-bit cell code per cell: the low byte is the cell kind, the high
-  ## byte is the fine-grain bitmask for refined sand (see world.nim).
+proc encodeTerrain*(grid: openArray[uint32]; width, height: int): string =
+  ## One 32-bit cell code per cell (see world.nim: kind + grain mask for
+  ## refined sand). A 16-bit code could not hold 16 mask bits *and* a
+  ## marker bit without colliding with one of them.
   var w = newMessage(nmTerrain)
   w.putU16(uint16(width))
   w.putU16(uint16(height))
   for code in grid:
-    w.putU16(code)
+    w.putU32(code)
   result = w.data
 
-proc decodeTerrain*(data: string; grid: var seq[uint16];
+proc decodeTerrain*(data: string; grid: var seq[uint32];
                     width, height: var int): bool =
   var r = NetReader(data: data, pos: 1)
   var ok = true
   width = r.getU16(ok).int
   height = r.getU16(ok).int
   if not ok or width <= 0 or height <= 0 or
-      data.len < 1 + 4 + width * height * 2:
+      data.len < 1 + 4 + width * height * 4:
     return false
-  grid = newSeq[uint16](width * height)
+  grid = newSeq[uint32](width * height)
   for index in 0 ..< grid.len:
-    grid[index] = r.getU16(ok)
+    grid[index] = r.getU32(ok)
   result = ok
 
 # ---------------------------------------------------------------------------
@@ -366,6 +369,8 @@ proc encodeState*(s: NetState): string =
     w.putI16(boulder.y)
     w.putF32(boulder.vx)
     w.putF32(boulder.vy)
+    w.putF32(boulder.angle)
+    w.putF32(boulder.spin)
   w.putU8(uint8(s.gems.len))
   for gem in s.gems:
     w.putU32(gem.id)
@@ -418,6 +423,8 @@ proc decodeState*(data: string; s: var NetState): bool =
     boulder.y = r.getI16(ok)
     boulder.vx = r.getF32(ok)
     boulder.vy = r.getF32(ok)
+    boulder.angle = r.getF32(ok)
+    boulder.spin = r.getF32(ok)
     s.boulders.add(boulder)
   let gemCount = r.getU8(ok).int
   for _ in 0 ..< gemCount:
@@ -446,10 +453,10 @@ proc decodeState*(data: string; s: var NetState): bool =
 type
   NetCellChange* = object
     index*: uint16 ## y * width + x in the cave grid
-    code*: uint16 ## same 16-bit codes as the terrain grid
+    code*: uint32 ## same 32-bit codes as the terrain grid
 
 const
-  ## A dug cell costs 4 bytes; cap a single diff message so a huge blast
+  ## A dug cell costs 6 bytes; cap a single diff message so a huge blast
   ## is spread over several ticks instead of one oversized datagram.
   NetMaxTerrainChanges* = 255
 
@@ -458,7 +465,7 @@ proc encodeTerrainDiff*(changes: openArray[NetCellChange]): string =
   w.putU16(uint16(changes.len))
   for change in changes:
     w.putU16(change.index)
-    w.putU16(change.code)
+    w.putU32(change.code)
   result = w.data
 
 proc decodeTerrainDiff*(data: string; changes: var seq[NetCellChange]): bool =
@@ -471,7 +478,7 @@ proc decodeTerrainDiff*(data: string; changes: var seq[NetCellChange]): bool =
   for _ in 0 ..< count:
     var change: NetCellChange
     change.index = r.getU16(ok)
-    change.code = r.getU16(ok)
+    change.code = r.getU32(ok)
     if not ok:
       return false
     changes.add(change)

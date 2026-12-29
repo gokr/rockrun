@@ -6,7 +6,7 @@
 ## sixteen 8px grains (`SubGrid = 4`) - invisible visually, but much
 ## cheaper than keeping the whole cave fine-grained.
 import sets
-import std/strutils
+import std/[math, strutils]
 import norx
 import game
 
@@ -1050,17 +1050,25 @@ proc validateLevels*(): bool =
 # ---------------------------------------------------------------------------
 
 const
-  TerrainEmpty* = 0'u16 ## nothing structural
-  TerrainSandBlock* = 1'u16 ## one 32px sand block
-  TerrainBrick* = 2'u16
-  TerrainSteel* = 3'u16
-  TerrainAmoeba* = 4'u16
+  TerrainEmpty* = 0'u32 ## nothing structural
+  TerrainSandBlock* = 1'u32 ## one 32px sand block
+  TerrainBrick* = 2'u32
+  TerrainSteel* = 3'u32
+  TerrainAmoeba* = 4'u32
   ## Refined sand carries the *bitmask* of its 16 sub-cells (4x4), not
   ## just a count: the host digs specific grains, so the client has to
   ## remove the same ones. A count made the client delete an arbitrary
-  ## subset (its last entries, i.e. bottom-up) which is exactly the
-  ## "dirt slides up" artefact seen in play.
-  TerrainGrainBit* = 0x100'u16
+  ## subset (its last entries, i.e. bottom-up), which looks like dirt
+  ## sliding away upwards instead of vanishing in place.
+  ##
+  ## The marker lives at bit 16, *above* the 16 mask bits. It used to be
+  ## 0x100, which collides with grain slot 8 (1 shl 8) - a full cell then
+  ## encoded as 0xFFFF and decoded as "15 grains", losing one grain per
+  ## refined cell and hiding the loss from the diff (same value on both
+  ## sides).
+  TerrainGrainBit* = 0x10000'u32
+  ## Low 16 bits hold the grain mask when TerrainGrainBit is set.
+  TerrainMaskBits = 0xFFFF'u32
 
 proc grainMask*(x, y: int): uint16 =
   ## Bits of the 16 sub-cells that currently hold a fine grain.
@@ -1082,10 +1090,10 @@ proc grainMask*(x, y: int): uint16 =
         result = result or (1'u16 shl i)
         break
 
-proc terrainGrid*(): seq[uint16] =
+proc terrainGrid*(): seq[uint32] =
   ## Compact cell classification for the network, one 16-bit code per
   ## cell. Refined sand reports exactly which of its 16 grains remain.
-  result = newSeq[uint16](worldW * worldH)
+  result = newSeq[uint32](worldW * worldH)
   for y in 0 ..< worldH:
     for x in 0 ..< worldW:
       let index = cellIndex(x, y)
@@ -1147,7 +1155,7 @@ proc setCellGrainMask*(x, y: int; want: uint16) =
     fineGrains.add(sub)
     inc grainCounts[index]
 
-proc applyTerrainCell*(x, y: int; code: uint16) =
+proc applyTerrainCell*(x, y: int; code: uint32) =
   ## Makes one structural cell match a network terrain code. Idempotent -
   ## a cell that already has the wanted content is left alone, so applying
   ## a diff twice or re-applying a full grid never churns physics bodies.
@@ -1158,7 +1166,7 @@ proc applyTerrainCell*(x, y: int; code: uint16) =
     # Refined sand: exactly these sub-cell grains remain.
     if blocks[index].kind != cbNone:
       clearCell(x, y)
-    setCellGrainMask(x, y, code and not TerrainGrainBit)
+    setCellGrainMask(x, y, uint16(code and TerrainMaskBits))
     return
   case code
   of TerrainEmpty:
@@ -1198,7 +1206,7 @@ proc applyTerrainCell*(x, y: int; code: uint16) =
   else:
     discard
 
-proc applyTerrainGrid*(grid: openArray[uint16]; width, height: int): bool =
+proc applyTerrainGrid*(grid: openArray[uint32]; width, height: int): bool =
   ## Rebuilds the structural cells from a network terrain grid. Used by a
   ## client that joined mid-run (or after a host resync).
   if width <= 0 or height <= 0 or grid.len != width * height:
@@ -1253,12 +1261,48 @@ proc terrainHash*(): string =
     h = (h xor uint64(code)) * 0x100000001b3'u64
   result = toHex(h, 16)
 
+proc quantiseGrain(v: float32): int16 =
+  clamp(round(v * 8.0'f32), low(int16).float32, high(int16).float32).int16
+
+proc liveGrainPositions*(): seq[string] =
+  ## Every live fine grain described as "cell:slot" (slot -1 = the grain is
+  ## not at any sub-cell position, i.e. the grid cannot see it).
+  for grain in fineGrains:
+    if grain == nil or isDestroyed(grain):
+      continue
+    let p = grain.getWorldPosition()
+    let (cx, cy) = cellOf(p)
+    var slot = -1
+    if cx >= 0 and cx < worldW and cy >= 0 and cy < worldH:
+      let center = cellWorld(cx, cy)
+      for i, offset in SubOffsets:
+        if abs(p.fX - (center.fX + offset.x)) < 1.0 and
+            abs(p.fY - (center.fY + offset.y)) < 1.0:
+          slot = i
+          break
+    var label = $cx & "," & $cy & ":" & $slot
+    if slot < 0:
+      label.add("@" & $quantiseGrain(p.fX) & "," & $quantiseGrain(p.fY))
+    if cx >= 0 and cx < worldW and cy >= 0 and cy < worldH:
+      label.add("cnt=" & $grainCounts[cellIndex(cx, cy)])
+    result.add(label)
+
 proc totalGrainCount*(): int =
   ## Live fine-grain count (the client's sand-fidelity diagnostic: grains
   ## must disappear one by one, not whole cells at a time).
   for grain in fineGrains:
     if grain != nil and not isDestroyed(grain):
       inc result
+
+proc maxBoulderAngle*(): int =
+  ## Largest absolute boulder rotation in degrees (net rotation diagnostic:
+  ## if this stays 0 nothing is rolling and the test proves nothing).
+  for boulder in boulders:
+    if boulder == nil or isDestroyed(boulder):
+      continue
+    let a = abs(boulder.getWorldRotation()) * 180.0'f32 / PI
+    if a > result.float32:
+      result = a.int
 
 proc sandCellCount*(): int =
   ## Number of cells currently holding sand (big block or fine grains) -

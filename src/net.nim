@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[os, options, sets, strutils, tables]
+import std/[algorithm, os, options, sets, strutils, tables]
 import norx
 import enet
 import game
@@ -35,6 +35,11 @@ const
   NetTickRate* = 60.0'f32
   ## Snapshots above this size are dropped rather than split.
   NetMaxMessageSize* = 8192
+  ## The full terrain grid is the one message that grows with the cave: a
+  ## 32-bit cell code means 4 bytes per cell, so Level 9 (88x50) needs
+  ## ~17.6 KB. ENet fragments and reassembles reliable packets for us, so
+  ## the grid just needs a bigger own limit.
+  NetMaxTerrainMessageSize* = 65535
   ## How long a client keeps retrying the initial handshake.
   NetConnectTimeoutMs = 5000
 
@@ -88,7 +93,7 @@ var
 
 # Host-side terrain shadow: the grid the clients were last told about.
 # Compared against the live world each tick; only changed cells are sent.
-var hostTerrainGrid: seq[uint16]
+var hostTerrainGrid: seq[uint32]
 
 # Client-side: snapshot id -> the local object drawing it.
 var
@@ -139,6 +144,8 @@ proc reconcileBoulders(s: NetState) =
     discard obj.setWorldPosition(newVector(
       dequantise(entry.x), dequantise(entry.y), world.BoulderZ))
     discard obj.setSpeed(newVector(entry.vx, entry.vy, 0.0'f32))
+    discard obj.setWorldRotation(entry.angle)
+    discard obj.setAngularVelocity(entry.spin)
   var doomed: seq[uint32]
   for id in clientBoulders.keys:
     if id notin seen:
@@ -218,12 +225,41 @@ let dumpTick = (block:
   ## Test hook: write the terrain grid to /tmp/rockrun-grid-<who>.txt at
   ## this tick so host and client grids can be diffed.
 
+proc dumpBoulders(who: string) =
+  ## Boulder id/position/rotation lines, for comparing host and client.
+  var text = ""
+  for boulder in world.boulders:
+    if boulder == nil or world.isDestroyed(boulder):
+      continue
+    let p = boulder.getWorldPosition()
+    text.add($(quantise(p.fX)) & "," & $(quantise(p.fY)) & " a=" &
+             $(boulder.getWorldRotation().int) & "\n")
+  writeFile("/tmp/rockrun-boulders-" & who & ".txt", text)
+
 proc dumpGrid(who: string) =
   var text = ""
   for code in world.terrainGrid():
     text.add($code & " ")
   writeFile("/tmp/rockrun-grid-" & who & ".txt", text)
+  # Live grain objects, sorted: the grid says what *should* be there, this
+  # says what actually is.
+  var grains = world.liveGrainPositions()
+  grains.sort()
+  var gtext = "count=" & $grains.len & "\n"
+  for g in grains:
+    gtext.add(g & "\n")
+  writeFile("/tmp/rockrun-grains-" & who & ".txt", gtext)
+  dumpBoulders(who)
+  echo "NETDIAG dump ", who, " cell(1,2) code=",
+       world.terrainGrid()[2 * world.worldW + 1],
+       " mask=", world.grainMask(1, 2),
+       " count=", world.grainCounts[2 * world.worldW + 1],
+       " liveGrains=", gtext.splitLines()[0]
 
+
+let netSpinTest* = getEnv("ROCKRUN_NET_SPIN") != ""
+  ## ROCKRUN_NET_SPIN=1 rotates a boulder on the host every tick so the
+  ## rotation-replication path can be verified without a rolling cave.
 
 let netDiagWalk* = getEnv("ROCKRUN_NET_WALK") != ""
   ## ROCKRUN_NET_WALK=1 makes the local hero walk right (client: sent as
@@ -312,7 +348,9 @@ proc buildState*(tick: uint32): NetState =
       x: quantise(position.fX),
       y: quantise(position.fY),
       vx: speed.fX,
-      vy: speed.fY))
+      vy: speed.fY,
+      angle: boulder.getWorldRotation(),
+      spin: boulder.getAngularVelocity()))
 
   for gem in world.gems:
     if world.isDestroyed(gem):
@@ -375,8 +413,9 @@ proc flushFx() =
       inc session.fxSent
   pendingFx.setLen(0)
 
-proc sendControl(peer: ptr ENetPeer; data: string) =
-  if peer == nil or data.len == 0 or data.len > NetMaxMessageSize:
+proc sendControl(peer: ptr ENetPeer; data: string;
+                 limit = NetMaxMessageSize) =
+  if peer == nil or data.len == 0 or data.len > limit:
     return
   discard peer.send(data, channel = ControlChannel, reliable = true)
 
@@ -390,14 +429,24 @@ proc broadcastControl(data: string) =
     return
   session.host.broadcast(data, channel = ControlChannel, reliable = true)
 
-proc sendFullTerrain(peer: ptr ENetPeer) =
+proc sendFullTerrain(peer: ptr ENetPeer): bool =
   ## Sends the whole cave grid to one peer (join, or after a cave change).
+  ## True when the message actually went out.
   if peer == nil:
-    return
+    return false
   let grid = world.terrainGrid()
   if grid.len == 0:
-    return
-  sendControl(peer, encodeTerrain(grid, world.worldW, world.worldH))
+    return false
+  let data = encodeTerrain(grid, world.worldW, world.worldH)
+  if data.len > NetMaxTerrainMessageSize:
+    if netDiag:
+      echo "NETDIAG terrain grid too big: ", data.len, " bytes for cave ",
+           gs.levelIndex + 1
+    return false
+  sendControl(peer, data, NetMaxTerrainMessageSize)
+  if netDiag:
+    echo "NETDIAG full terrain ", data.len, " bytes to slot peer"
+  result = true
 
 proc resetTerrainSync() =
   ## Host: the cave changed - every peer needs the full grid again, and
@@ -422,8 +471,7 @@ proc sendTerrainDiffs() =
   # of a diff they have no baseline for.
   for slot, peer in session.peers:
     if not session.terrainAcked.getOrDefault(slot, false):
-      sendFullTerrain(peer)
-      session.terrainAcked[slot] = true
+      session.terrainAcked[slot] = sendFullTerrain(peer)
   var changes: seq[NetCellChange]
   for index in 0 ..< cellCount:
     if grid[index] != hostTerrainGrid[index]:
@@ -587,7 +635,10 @@ proc applyState(s: NetState) =
 # ---------------------------------------------------------------------------
 
 proc handleControl(peer: ptr ENetPeer; data: string) =
-  if not data.withinLimit(NetMaxMessageSize):
+  ## The grid may be larger than an ordinary control message (see
+  ## NetMaxTerrainMessageSize), so allow it here and let the decoder
+  ## validate the rest.
+  if not data.withinLimit(NetMaxTerrainMessageSize):
     return
   case msgKind(data)
   of nmHello:
@@ -650,7 +701,7 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         gs.hudDirty = true
   of nmTerrain:
     if isClient():
-      var grid: seq[uint16]
+      var grid: seq[uint32]
       var width, height: int
       if decodeTerrain(data, grid, width, height):
         # The host's grid is authoritative: load the same cave for its
@@ -799,6 +850,7 @@ proc broadcastState*(s: NetState) =
          " boulders=", s.boulders.len, " sand=", world.sandCellCount(),
          " grains=", world.totalGrainCount(),
          " thash=", world.terrainHash(),
+         " maxAngle=", world.maxBoulderAngle(),
          " fxSent=", session.fxSent
   for _, peer in session.peers:
     sendState(peer, data)

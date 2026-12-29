@@ -20,8 +20,11 @@ trap cleanup EXIT
 
 # The host runs a bit longer than the client so the join happens during play.
 SHOT_TICK=360
-rm -f /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_DUMP=$SHOT_TICK \
+rm -f /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt \
+      /tmp/rockrun-grains-host.txt /tmp/rockrun-grains-client.txt \
+      /tmp/rockrun-boulders-host.txt /tmp/rockrun-boulders-client.txt
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_SPIN=1 \
+  ROCKRUN_NET_DUMP=$SHOT_TICK \
   ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
 HOST_PID=$!
 sleep 4
@@ -101,6 +104,31 @@ if [ -s /tmp/rockrun-grid-host.txt ] && [ -s /tmp/rockrun-grid-client.txt ]; the
   fi
 else
   echo "  [FAIL] terrain grid dump missing at tick $SHOT_TICK"
+  fail=1
+fi
+
+# The live grain objects must match one for one, not just the grid: a
+# marker bit that collides with a grain slot makes the grid self-consistent
+# while a grain goes missing on the client.
+if cmp -s /tmp/rockrun-grains-host.txt /tmp/rockrun-grains-client.txt; then
+  echo "  [OK] fine grains match on both sides ($(head -1 /tmp/rockrun-grains-host.txt))"
+else
+  echo "  [FAIL] fine grain objects differ"
+  diff /tmp/rockrun-grains-host.txt /tmp/rockrun-grains-client.txt | head -5
+  fail=1
+fi
+
+# Boulder rotation must replicate (ROCKRUN_NET_SPIN makes one roll).
+if cmp -s /tmp/rockrun-boulders-host.txt /tmp/rockrun-boulders-client.txt; then
+  if grep -q "a=[1-9]" /tmp/rockrun-boulders-host.txt; then
+    echo "  [OK] boulder rotation matches ($(grep -m1 -o 'a=[0-9]*' /tmp/rockrun-boulders-host.txt))"
+  else
+    echo "  [FAIL] no boulder rotated on the host - test proves nothing"
+    fail=1
+  fi
+else
+  echo "  [FAIL] boulder positions/rotations differ"
+  diff /tmp/rockrun-boulders-host.txt /tmp/rockrun-boulders-client.txt | head -5
   fail=1
 fi
 
