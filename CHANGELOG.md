@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Homepage https://www.rockrun.win is live: a Nim + MummyX server in
+  `website/server/rockrunwebsite.nim` serves the static site and reserves
+  `/api/*` for future server-side features. Deployed as the container
+  `rockrun-website` on wowbagger behind Caddy (port 18094). See AGENTS.md.
 - Laptop-friendly P4 controls: player 4 can move with TGFH (in addition
   to the numpad) and cycle its miner with `[` / `]` (in addition to
   numpad 7/9), so a player without a numpad can play and pick Ottoe.

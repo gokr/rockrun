@@ -297,16 +297,45 @@ tools/genlevels.py deterministic cave generator -> data/config/levels.ini
 data/config/       ORX configuration (physics, FX, input, HUD, menus, levels)
 data/texture|sound|music/  game assets (see data/ASSETS.md)
 assets/            crew and logo artwork, preview gallery (index.html)
-website/           standalone homepage
+website/           homepage: static site + Nim/MummyX server, Dockerfile, compose
 docs/              design notes (MULTIPLAYER.md)
 ```
 
 ## Website
 
-Open `website/index.html` or serve `website/` as a standalone static site.
-It includes copies of the game's Bungee font, its license and the theme
-music in `website/assets/`. `assets/index.html` is the full-resolution
-crew & logo preview gallery.
+The homepage lives at <https://www.rockrun.win> and is served by a small
+Nim + [MummyX](https://github.com/gokr/mummy) HTTP server in
+`website/server/rockrunwebsite.nim`; the pages themselves are the static
+`website/index.html`, `website/rockrun.css` and `website/assets/` (copies of
+the game's Bungee font, its license and the theme music).
+`assets/index.html` is the full-resolution crew & logo preview gallery.
+
+The server exists so the homepage can grow server-side features under
+`/api/` (release feed, counters, newsletter). It reacts to the same three
+environment variables everywhere:
+
+```sh
+cd website/server
+nimble build                             # resolves MummyX from the nimble pin
+STATIC_DIR=.. ./rockrunwebsite           # http://localhost:8080, /healthz
+```
+
+The container image (`website/Dockerfile`: `nimlang/nim:2.2.8` builder →
+`debian:bookworm-slim`, runs as an unprivileged uid) is built and run on
+`wowbagger` through Arcane; `website/docker-compose.yml` is the compose file
+(project `rockrun-website`, image `rockrun-website-web:latest`, host port
+`18094`). Deploying after a push to `main` — a GitOps sync pulls the files but
+never rebuilds an existing image tag, so the build step is required:
+
+```sh
+arcane-cli gitops sync rockrun-website
+arcane-cli projects build rockrun-website
+arcane-cli projects redeploy rockrun-website --yes
+curl -fsS https://www.rockrun.win/healthz
+```
+
+See `AGENTS.md` for the full operational notes (Arcane project/sync ids,
+Caddy routing, firewall port, DNS).
 
 ## Asset licenses
 

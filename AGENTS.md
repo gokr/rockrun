@@ -66,49 +66,96 @@ from 720p to 4K and five caves.
 
 ## Homepage (www.rockrun.win)
 
-The homepage is deployed as a container on `wowbagger`, the same way ktd2
-(www.krampe.se) is: a small server in the repo that serves the static site
-and can grow server-side features (release feed, counters, newsletter) later.
+The homepage is live (since 2026-12-29) as a container on `wowbagger`,
+deployed the same way ktd2 (`www.krampe.se`) is: a small server in the site
+repo that serves the static site and can grow server-side features (release
+feed, counters, newsletter) later. It is written in Nim on **MummyX**
+(`github.com/gokr/mummy`, the fork of guzba/mummy with SSE/uploads/taskpools
+that Tankfeud and NimCP also use).
 
-- `website/server/rockrunwebsite.nim` — MummyX (github.com/gokr/mummy, fork
-  of guzba/mummy) HTTP server: `GET/HEAD /**` serves `STATIC_DIR` (with
-  dot-segment rejection, a Content-Type table, `no-cache` for HTML and a 1h
-  cache for assets), `GET/HEAD /healthz` returns `{"status":"ok"}`, and
-  `/api/*` is reserved (404 until features exist). `--healthcheck` performs a
-  real loopback GET of `/healthz` for the container healthcheck (no curl in
-  the runtime image).
-- `website/Dockerfile` — multi-stage: `nimlang/nim:2.2.8` builds the binary,
-  `debian:bookworm-slim` (apt-upgraded) runs it as uid 10001 `site`. Build
-  context is `website/` alone; the game/ORX build is never involved.
-- `website/docker-compose.yml` — project `rockrun-website`, service `web`,
-  image `rockrun-website-web:latest`, host port `18094:8080`. Locally built
-  by Arcane (`build:` + `<project>-<service>:latest` convention).
+| File | Role |
+|---|---|
+| `website/index.html`, `rockrun.css`, `assets/` | the static site |
+| `website/server/rockrunwebsite.nim` | the server (see below) |
+| `website/server/rockrunwebsite.nimble` | pins MummyX by git commit |
+| `website/Dockerfile` | image build (build context is `website/` only) |
+| `website/docker-compose.yml` | project `rockrun-website`, host port `18094` |
 
-Local development:
+**Server** (`website/server/rockrunwebsite.nim`):
+
+- `GET/HEAD /**` serves `STATIC_DIR` (default `public`): `..`/`.` segments are
+  rejected outright, Content-Type comes from a small explicit table (`.webp`,
+  `.ogg`, `.ttf` are covered), HTML is `Cache-Control: no-cache`, everything
+  else `public, max-age=3600` (the asset names carry no content hash, so no
+  `immutable`).
+- `GET/HEAD /healthz` → `{"status":"ok"}`; `/api/*` is reserved and 404s until
+  a feature is added. Put new server-side features under `/api/` in this file.
+- `--healthcheck` performs a real loopback `GET /healthz` and exits 0/1; that
+  is the container `HEALTHCHECK` (the runtime image has no curl). Mummy's
+  status line has **no reason phrase** (`HTTP/1.1 200`), so compare the code
+  token, not `" 200 "`.
+- Env: `PORT` (8080), `HOST` (0.0.0.0 — Caddy reaches the container through
+  `host.docker.internal`, a loopback bind returns 502), `STATIC_DIR`
+  (`/app/public` in the image).
+- Security headers match ktd2 (`X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`); HSTS comes from Caddy.
+
+**Dependency gotcha:** MummyX is not in nimble's package directory (which only
+lists upstream `guzba/mummy` 0.4.5), so `requires "mummy >= 0.4.6"` would
+silently resolve to the wrong package. The nimble file pins the git URL and
+commit instead; the Dockerfile installs from it.
+
+**Local development:**
 
 ```bash
-cd website/server && nimble build      # needs mummyx, see the nimble file
+cd website/server && nimble build      # resolves mummyx from the pinned URL
 STATIC_DIR=.. ./rockrunwebsite         # http://localhost:8080
+# or, exactly as the image builds it:
+cd website && docker build -t rockrun-website-web:local .
 ```
 
-Deploy (Arcane GitOps sync `rockrun-website`, repo `gokr/rockrun`, branch
-`main`, `composePath` `website/docker-compose.yml`, `syncDirectory: true`):
+**Deploy** (Arcane project `rockrun-website`, GitOps sync `rockrun-website`,
+repo `gokr/rockrun`, branch `main`, `composePath`
+`website/docker-compose.yml`, `syncDirectory: true`):
 
 ```bash
 arcane-cli gitops sync rockrun-website        # pull the pushed commit
-arcane-cli projects build rockrun-website     # a sync alone never rebuilds
+arcane-cli projects build rockrun-website     # a sync alone never rebuilds!
 arcane-cli projects redeploy rockrun-website --yes
-curl -fsS https://www.rockrun.win/healthz
+curl -fsS --max-time 20 https://www.rockrun.win/healthz
 ```
 
-**Gotcha (same as flatout-landing):** `syncDirectory` must be `true`, and
-`arcane-cli gitops update` has no flag for it — use the raw API PUT. With
-`false` only the compose file lands and the `build:` block fails with
-dockerfile not found.
+Or straight on the host, without pushing:
 
-Caddy (`gokr/wowbagger`, `caddy/Caddyfile`) terminates TLS for `www.rockrun.win`
-and `rockrun.win` (apex redirecting to www) and proxies to
-`host.docker.internal:18094`; `18094` must be in the `DOCKER-USER` drop list.
+```bash
+ssh wowbagger 'cd /opt/arcane/projects/rockrun-website && docker compose build && docker compose up -d'
+```
+
+The sync pulls `website/` into `/opt/arcane/projects/rockrun-website/` every
+5 minutes (`autoSync`), but its automatic redeploy only runs `compose up -d`
+and Compose never rebuilds an existing tag — hence the explicit build step
+(the same rebuild gap roadslesstaken and ktd2 hit).
+
+Gotchas:
+
+- `syncDirectory` must be `true` (as with flatout-landing, `false` syncs only
+  the compose file and `build:` fails with `dockerfile not found`). Create the
+  sync with the raw API — `arcane-cli gitops create` has no flag for it, and a
+  POST carrying `preDeployTimeoutSec` or `backupOnSave` is rejected with 400.
+  The full body is in `gokr/wowbagger` `AGENTS.md` ("Rockrun Website").
+- The repo is registered in Arcane as `rockrun` with `authType: none` (public
+  repo, no stored token).
+- `website/server/rockrunwebsite` (the local build binary) is gitignored.
+
+**Host side** (`gokr/wowbagger` holds the authoritative operational notes):
+
+- Caddy terminates TLS for `www.rockrun.win` → `host.docker.internal:18094`
+  and redirects the apex `rockrun.win` → `https://www.rockrun.win` (301).
+- DNS in Cloudflare: `www` CNAME to `wowbagger.krampe.se`, apex `A` to
+  `159.195.108.207`, both **DNS only** (the orange-cloud proxy would break
+  Caddy's ACME HTTP-01 challenge); no AAAA.
+- `18094` is in the `DOCKER-USER` ipv4 drop rule and in
+  `/usr/local/sbin/ip6-guard.sh` (persisted with `netfilter-persistent save`).
 
 ## Build
 
