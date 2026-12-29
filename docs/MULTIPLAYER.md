@@ -109,6 +109,25 @@ Design (see `src/net.nim`, `src/netproto.nim`):
   makes dirt disappear on a client. A peer that just joined gets the full
   grid (`Terrain`) instead of a diff it has no baseline for; a cave change
   broadcasts `LevelStart` and re-sends the full grid to everyone.
+- **Terrain cells are 16-bit, not 8.** The low byte is the cell kind
+  (0 empty, 1 sand block, 2 brick, 3 steel, 4 amoeba) and the high bit
+  marks *refined* sand, whose low 16 bits are the **bitmask of the 16
+  sub-cell grains** still present (`world.grainMask`). A count alone is
+  not enough: the host digs specific grains, so the client has to remove
+  the same ones. With only a count the client deleted an arbitrary subset
+  (its last entries, i.e. bottom-up), which showed up in play as dirt
+  sliding away upwards while the host's grain vanished in place.
+  `setCellGrainMask` reconciles a cell by bit: it removes the grains the
+  host removed and re-creates the ones it kept, at their exact sub-cell
+  positions.
+- **Particle bursts are replicated** (`nmFx`, unreliable, coalesced into
+  one message per tick): `world.spawnBurst` calls an optional host-side
+  `burstSink`, which `net.nim` installs while hosting and forwards as
+  `(kind, position, count)`. A client runs no contacts/creatures code of
+  its own, so without this it was FX-blind: the host showed dust puffs
+  and gem sparkles, the client showed nothing. Bursts use their own
+  message rather than a snapshot because they live for a couple of frames
+  - a snapshot carries state, not one-shot events.
 - **Joining mid-run** works: the client gets the cave's terrain grid,
   then the snapshot stream creates/moves/destroys its dynamic entities.
   After applying the grid the client drops the local level's own dynamic

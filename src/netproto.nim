@@ -29,6 +29,7 @@ type
     nmState = 7 ## host -> client (unreliable): world snapshot
     nmBye = 8 ## either way (reliable): leaving
     nmTerrainDiff = 9 ## host -> client (reliable): changed cells only
+    nmFx = 10 ## host -> client (unreliable): a particle burst
 
   NetHero* = object
     index*: uint8 ## player slot 0..3
@@ -289,23 +290,29 @@ proc decodeLevelStart*(data: string; levelIndex: var uint8;
 # Terrain grid (host -> client, reliable, only when it changes)
 # ---------------------------------------------------------------------------
 
-proc encodeTerrain*(grid: string; width, height: int): string =
+proc encodeTerrain*(grid: openArray[uint16]; width, height: int): string =
+  ## One 16-bit cell code per cell: the low byte is the cell kind, the high
+  ## byte is the fine-grain bitmask for refined sand (see world.nim).
   var w = newMessage(nmTerrain)
   w.putU16(uint16(width))
   w.putU16(uint16(height))
-  w.data.add(grid)
+  for code in grid:
+    w.putU16(code)
   result = w.data
 
-proc decodeTerrain*(data: string; grid: var string;
+proc decodeTerrain*(data: string; grid: var seq[uint16];
                     width, height: var int): bool =
   var r = NetReader(data: data, pos: 1)
   var ok = true
   width = r.getU16(ok).int
   height = r.getU16(ok).int
-  if not ok or width <= 0 or height <= 0 or r.remaining < width * height:
+  if not ok or width <= 0 or height <= 0 or
+      data.len < 1 + 4 + width * height * 2:
     return false
-  grid = data[r.pos ..< r.pos + width * height]
-  result = true
+  grid = newSeq[uint16](width * height)
+  for index in 0 ..< grid.len:
+    grid[index] = r.getU16(ok)
+  result = ok
 
 # ---------------------------------------------------------------------------
 # Events (host -> client, reliable): transient UI lines
@@ -439,19 +446,19 @@ proc decodeState*(data: string; s: var NetState): bool =
 type
   NetCellChange* = object
     index*: uint16 ## y * width + x in the cave grid
-    code*: uint8 ## same codes as the terrain grid
+    code*: uint16 ## same 16-bit codes as the terrain grid
 
 const
-  ## A dug cell costs 3 bytes; cap a single diff message so a huge blast
+  ## A dug cell costs 4 bytes; cap a single diff message so a huge blast
   ## is spread over several ticks instead of one oversized datagram.
-  NetMaxTerrainChanges* = 340
+  NetMaxTerrainChanges* = 255
 
 proc encodeTerrainDiff*(changes: openArray[NetCellChange]): string =
   var w = newMessage(nmTerrainDiff)
   w.putU16(uint16(changes.len))
   for change in changes:
     w.putU16(change.index)
-    w.putU8(change.code)
+    w.putU16(change.code)
   result = w.data
 
 proc decodeTerrainDiff*(data: string; changes: var seq[NetCellChange]): bool =
@@ -464,10 +471,52 @@ proc decodeTerrainDiff*(data: string; changes: var seq[NetCellChange]): bool =
   for _ in 0 ..< count:
     var change: NetCellChange
     change.index = r.getU16(ok)
-    change.code = r.getU8(ok)
+    change.code = r.getU16(ok)
     if not ok:
       return false
     changes.add(change)
+  result = ok
+
+# ---------------------------------------------------------------------------
+# Particle bursts (host -> client, unreliable)
+# ---------------------------------------------------------------------------
+
+const
+  ## Codes start at 1: 0 is the "unknown/none" sentinel (fxCode returns it
+  ## for an unregistered config, and the host drops those).
+  FxDustPuff* = 1'u8
+  FxGemSparkle* = 2'u8
+
+proc fxCode*(configName: string): uint8 =
+  ## Particle config -> wire code (0 when unknown).
+  case configName
+  of "DustPuff": FxDustPuff
+  of "GemSparkle": FxGemSparkle
+  else: 0'u8
+
+proc fxConfig*(code: uint8): string =
+  ## Wire code -> particle config ("" when unknown).
+  case code
+  of FxDustPuff: "DustPuff"
+  of FxGemSparkle: "GemSparkle"
+  else: ""
+
+proc encodeFx*(code: uint8; x, y: int16; count: uint8): string =
+  var w = newMessage(nmFx)
+  w.putU8(code)
+  w.putI16(x)
+  w.putI16(y)
+  w.putU8(count)
+  result = w.data
+
+proc decodeFx*(data: string; code: var uint8; x, y: var int16;
+               count: var uint8): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  code = r.getU8(ok)
+  x = r.getI16(ok)
+  y = r.getI16(ok)
+  count = r.getU8(ok)
   result = ok
 
 # ---------------------------------------------------------------------------

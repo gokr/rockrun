@@ -6,6 +6,7 @@
 ## sixteen 8px grains (`SubGrid = 4`) - invisible visually, but much
 ## cheaper than keeping the whole cave fine-grained.
 import sets
+import std/strutils
 import norx
 import game
 
@@ -261,12 +262,25 @@ proc isDestroyed*(gameObject: ptr orxOBJECT): bool =
   result = gameObject == nil or cast[pointer](gameObject) in destroyedObjects or
            not structureValid(gameObject)
 
-proc spawnBurst*(configName: string; position: orxVECTOR; count = 3) =
-  ## Spawns a few short-lived particles.
+var burstSink*: proc(config: string; x, y: float32; count: int) {.closure.}
+  ## Installed by net.nim while hosting: every particle burst the host's
+  ## authoritative simulation spawns is forwarded to the clients, because a
+  ## client runs no contacts/creatures code of its own and would otherwise
+  ## never see a single puff.
+
+proc spawnBurstLocal*(configName: string; position: orxVECTOR; count: int) =
+  ## Creates the particles without reporting them (used by the client when
+  ## it replays a burst from the host).
   for _ in 0 ..< count:
     let puff = objectCreateFromConfig(configName)
     if puff != nil:
       discard puff.setPosition(position)
+
+proc spawnBurst*(configName: string; position: orxVECTOR; count = 3) =
+  ## Spawns a few short-lived particles.
+  spawnBurstLocal(configName, position, count)
+  if burstSink != nil:
+    burstSink(configName, position.fX, position.fY, count)
 
 proc killPlayer*(index: int; reason: string): bool =
   ## Applies a death to one hero: loses a life, respawns at the spawn
@@ -1035,35 +1049,121 @@ proc validateLevels*(): bool =
 # ownership. Everything here works on the same model as local play.
 # ---------------------------------------------------------------------------
 
-proc terrainGrid*(): string =
-  ## Compact cell classification for the network: one byte per cell,
-  ## 0 empty, 1 sand (block or refined grains), 2 brick, 3 steel,
-  ## 4 amoeba. The cave border is always steel.
-  result = newString(worldW * worldH)
+const
+  TerrainEmpty* = 0'u16 ## nothing structural
+  TerrainSandBlock* = 1'u16 ## one 32px sand block
+  TerrainBrick* = 2'u16
+  TerrainSteel* = 3'u16
+  TerrainAmoeba* = 4'u16
+  ## Refined sand carries the *bitmask* of its 16 sub-cells (4x4), not
+  ## just a count: the host digs specific grains, so the client has to
+  ## remove the same ones. A count made the client delete an arbitrary
+  ## subset (its last entries, i.e. bottom-up) which is exactly the
+  ## "dirt slides up" artefact seen in play.
+  TerrainGrainBit* = 0x100'u16
+
+proc grainMask*(x, y: int): uint16 =
+  ## Bits of the 16 sub-cells that currently hold a fine grain.
+  if x < 0 or x >= worldW or y < 0 or y >= worldH:
+    return 0
+  if grainCounts[cellIndex(x, y)] == 0:
+    return 0
+  let center = cellWorld(x, y)
+  for grain in fineGrains:
+    if grain == nil or isDestroyed(grain):
+      continue
+    let p = grain.getWorldPosition()
+    if abs(p.fX - center.fX) > CellSize * 0.5 or
+        abs(p.fY - center.fY) > CellSize * 0.5:
+      continue
+    for i, offset in SubOffsets:
+      if abs(p.fX - (center.fX + offset.x)) < 1.0 and
+          abs(p.fY - (center.fY + offset.y)) < 1.0:
+        result = result or (1'u16 shl i)
+        break
+
+proc terrainGrid*(): seq[uint16] =
+  ## Compact cell classification for the network, one 16-bit code per
+  ## cell. Refined sand reports exactly which of its 16 grains remain.
+  result = newSeq[uint16](worldW * worldH)
   for y in 0 ..< worldH:
     for x in 0 ..< worldW:
       let index = cellIndex(x, y)
       let code =
-        if blocks[index].kind == cbBrick: 2'u8
-        elif blocks[index].kind == cbSteel: 3'u8
-        elif blocks[index].kind == cbAmoeba: 4'u8
-        elif blocks[index].kind == cbSand or sandCells[index].big != nil or
-             grainCounts[index] > 0: 1'u8
-        else: 0'u8
-      result[index] = char(code)
+        if blocks[index].kind == cbBrick: TerrainBrick
+        elif blocks[index].kind == cbSteel: TerrainSteel
+        elif blocks[index].kind == cbAmoeba: TerrainAmoeba
+        elif grainCounts[index] > 0:
+          TerrainGrainBit or grainMask(x, y)
+        elif sandCells[index].big != nil or blocks[index].kind == cbSand:
+          TerrainSandBlock
+        else: TerrainEmpty
+      result[index] = code
 
-proc applyTerrainCell*(x, y: int; code: uint8) =
-  ## Makes one structural cell match a network terrain code: 0 empty,
-  ## 1 sand, 2 brick, 3 steel, 4 amoeba. Idempotent - a cell that already
-  ## has the wanted content is left alone, so applying a diff twice or
-  ## re-applying a full grid never churns physics bodies.
+proc setCellGrainMask*(x, y: int; want: uint16) =
+  ## Client: makes a cell hold exactly the grains named by `want` -
+  ## removing the ones the host removed and re-creating the ones it kept.
+  ## The sub-cell position is what makes a half-dug cell look right.
   if x < 0 or x >= worldW or y < 0 or y >= worldH:
     return
   let index = cellIndex(x, y)
+  if sandCells[index].big != nil:
+    # Unrefined on the client: expand to 16 grains first, then trim.
+    refineSand(sandCells[index].big)
+  var have = grainMask(x, y)
+  if have == want:
+    return
+  let center = cellWorld(x, y)
+  # Remove grains whose bit is clear in `want`.
+  var doomed: seq[ptr orxOBJECT]
+  for grain in fineGrains:
+    if grain == nil or isDestroyed(grain):
+      continue
+    let p = grain.getWorldPosition()
+    if abs(p.fX - center.fX) > CellSize * 0.5 or
+        abs(p.fY - center.fY) > CellSize * 0.5:
+      continue
+    for i, offset in SubOffsets:
+      if abs(p.fX - (center.fX + offset.x)) < 1.0 and
+          abs(p.fY - (center.fY + offset.y)) < 1.0:
+        if (want and (1'u16 shl i)) == 0:
+          doomed.add(grain)
+        break
+  for grain in doomed:
+    let grainIndex = fineGrains.find(grain)
+    if grainIndex >= 0:
+      fineGrains.delete(grainIndex)
+    destroyObject(grain)
+    grainCounts[index] = max(0, grainCounts[index] - 1)
+  # Create the ones whose bit is set in `want` but missing here.
+  for i, offset in SubOffsets:
+    if (want and (1'u16 shl i)) == 0 or (have and (1'u16 shl i)) != 0:
+      continue
+    let sub = objectCreateFromConfig("SandFine")
+    if sub == nil:
+      break
+    discard sub.setPosition(
+      newVector(center.fX + offset.x, center.fY + offset.y, 0.0))
+    fineGrains.add(sub)
+    inc grainCounts[index]
+
+proc applyTerrainCell*(x, y: int; code: uint16) =
+  ## Makes one structural cell match a network terrain code. Idempotent -
+  ## a cell that already has the wanted content is left alone, so applying
+  ## a diff twice or re-applying a full grid never churns physics bodies.
+  if x < 0 or x >= worldW or y < 0 or y >= worldH:
+    return
+  let index = cellIndex(x, y)
+  if (code and TerrainGrainBit) != 0:
+    # Refined sand: exactly these sub-cell grains remain.
+    if blocks[index].kind != cbNone:
+      clearCell(x, y)
+    setCellGrainMask(x, y, code and not TerrainGrainBit)
+    return
   case code
-  of 0'u8:
+  of TerrainEmpty:
     clearCell(x, y)
-  of 1'u8:
+  of TerrainSandBlock:
     if sandCells[index].big == nil and grainCounts[index] == 0:
       # A refined cell has grains instead of a big block; if the host says
       # sand the big block is enough for the client's picture.
@@ -1075,7 +1175,7 @@ proc applyTerrainCell*(x, y: int; code: uint8) =
         dirts.add(sand)
         sandCells[index].big = sand
         sandCells[index].center = cellWorld(x, y)
-  of 2'u8:
+  of TerrainBrick:
     if blocks[index].kind != cbBrick:
       clearCell(x, y)
       let wall = objectCreateFromConfig("Wall")
@@ -1083,7 +1183,7 @@ proc applyTerrainCell*(x, y: int; code: uint8) =
         discard wall.setPosition(cellWorld(x, y))
         wallObjects.add(wall)
         blocks[index] = CellBlock(kind: cbBrick, obj: wall)
-  of 3'u8:
+  of TerrainSteel:
     if blocks[index].kind != cbSteel:
       clearCell(x, y)
       let wall = objectCreateFromConfig("Steel")
@@ -1091,14 +1191,14 @@ proc applyTerrainCell*(x, y: int; code: uint8) =
         discard wall.setPosition(cellWorld(x, y))
         wallObjects.add(wall)
         blocks[index] = CellBlock(kind: cbSteel, obj: wall)
-  of 4'u8:
+  of TerrainAmoeba:
     if blocks[index].kind != cbAmoeba:
       clearCell(x, y)
       discard placeAmoebaCell(x, y)
   else:
     discard
 
-proc applyTerrainGrid*(grid: string; width, height: int): bool =
+proc applyTerrainGrid*(grid: openArray[uint16]; width, height: int): bool =
   ## Rebuilds the structural cells from a network terrain grid. Used by a
   ## client that joined mid-run (or after a host resync).
   if width <= 0 or height <= 0 or grid.len != width * height:
@@ -1107,7 +1207,7 @@ proc applyTerrainGrid*(grid: string; width, height: int): bool =
     return false
   for y in 0 ..< worldH:
     for x in 0 ..< worldW:
-      applyTerrainCell(x, y, uint8(grid[cellIndex(x, y)]))
+      applyTerrainCell(x, y, grid[cellIndex(x, y)])
   result = true
 
 proc netBoulderKind*(gameObject: ptr orxOBJECT): uint8 =
@@ -1144,6 +1244,21 @@ proc clearDynamicEntities*() =
     destroyObject(gameObject)
   destroyObject(exitObject)
   exitObject = nil
+
+proc terrainHash*(): string =
+  ## Cheap FNV-1a of the terrain grid: host and client hashes must match
+  ## at the same tick if terrain replication is exact.
+  var h = 0xcbf29ce484222325'u64
+  for code in terrainGrid():
+    h = (h xor uint64(code)) * 0x100000001b3'u64
+  result = toHex(h, 16)
+
+proc totalGrainCount*(): int =
+  ## Live fine-grain count (the client's sand-fidelity diagnostic: grains
+  ## must disappear one by one, not whole cells at a time).
+  for grain in fineGrains:
+    if grain != nil and not isDestroyed(grain):
+      inc result
 
 proc sandCellCount*(): int =
   ## Number of cells currently holding sand (big block or fine grains) -

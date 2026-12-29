@@ -19,11 +19,14 @@ cleanup() {
 trap cleanup EXIT
 
 # The host runs a bit longer than the client so the join happens during play.
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
+SHOT_TICK=360
+rm -f /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_DUMP=$SHOT_TICK \
+  ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
 HOST_PID=$!
 sleep 4
 
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 timeout 12 \
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_DUMP=$SHOT_TICK timeout 12 \
   ./rockrun -c test.ini --connect "127.0.0.1:$PORT" > "$CLIENTLOG" 2>&1
 
 fail=0
@@ -83,6 +86,30 @@ if [ -n "$c_last" ] && [ "$c_last" -lt "$c_first" ]; then
   echo "  [OK] client saw the host's digging (sand cells $c_first -> $c_last)"
 else
   echo "  [FAIL] client did not see terrain change (sand cells $c_first -> $c_last)"
+  fail=1
+fi
+
+# Terrain must match cell for cell, including the per-cell fine-grain
+# masks: a partial dig has to remove the same grains on both sides, or the
+# client shows dirt vanishing in the wrong order (smeared/upwards).
+if [ -s /tmp/rockrun-grid-host.txt ] && [ -s /tmp/rockrun-grid-client.txt ]; then
+  if cmp -s /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt; then
+    echo "  [OK] terrain grids identical at tick $SHOT_TICK (incl. grain masks)"
+  else
+    echo "  [FAIL] terrain grids differ at tick $SHOT_TICK"
+    fail=1
+  fi
+else
+  echo "  [FAIL] terrain grid dump missing at tick $SHOT_TICK"
+  fail=1
+fi
+
+# The host's particle bursts must reach the client.
+fx=$(grep -a "client snapshots=" "$CLIENTLOG" | sed -n 's/.*fxRecv=\([0-9]*\).*/\1/p' | tail -1)
+if [ -n "$fx" ] && [ "$fx" -gt 0 ]; then
+  echo "  [OK] client received host particle bursts (fxRecv=$fx)"
+else
+  echo "  [FAIL] client received no particle bursts (fxRecv=$fx)"
   fail=1
 fi
 

@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fine sand was removed in the wrong order on network clients.** The
+  terrain grid carried only a grain *count* per cell, so the client
+  deleted an arbitrary subset (its last entries, i.e. bottom-up) instead
+  of the grains the host actually dug - visible in play as a big dirt
+  block smearing upwards/away while the host's grain vanished in place.
+  Terrain cells are now 16-bit: the kind in the low byte plus, for
+  refined sand, the bitmask of the 16 sub-cell grains that remain, so
+  both sides remove exactly the same grains.
+- **Network clients saw no particle effects.** A client runs no physics
+  contacts or creature code, so the host's dust puffs and gem sparkles
+  never appeared there. `world.spawnBurst` now reports through an
+  optional host-side sink, forwarded as a small unreliable `Fx` message
+  and replayed locally on the client.
 - **Dug terrain never reached network clients.** The cave grid was sent
   once at join and never again, so a client saw the cave as it was when
   it connected: dirt stayed put, blasts were invisible. The host now

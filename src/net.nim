@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[os, options, sets, tables]
+import std/[os, options, sets, strutils, tables]
 import norx
 import enet
 import game
@@ -59,6 +59,9 @@ type
     snapshotsReceived*: int
     inputsSent*: int
     snapshotsSent*: int
+    fxSent*: int
+    fxReceived*: int
+    terrainDiffs*: int
     ## Host side: remote peers and the slot each plays.
     peers*: Table[int, ptr ENetPeer]
     ## Slots whose peer has the full terrain grid for the current cave.
@@ -71,6 +74,9 @@ type
 
 var session*: NetSession
 
+var pendingFx: seq[string]
+  ## Bursts recorded during the current tick, flushed with the snapshot.
+
 # Host-side stable entity ids. A destroyed body's pointer can be reused by
 # the allocator, so a bare pointer is not a usable id across frames: the
 # host hands out monotonic ids and remembers which object owns which.
@@ -82,7 +88,7 @@ var
 
 # Host-side terrain shadow: the grid the clients were last told about.
 # Compared against the live world each tick; only changed cells are sent.
-var hostTerrainGrid = ""
+var hostTerrainGrid: seq[uint16]
 
 # Client-side: snapshot id -> the local object drawing it.
 var
@@ -206,6 +212,19 @@ let netDiag* = getEnv("ROCKRUN_NET_DIAG") != ""
   ## ROCKRUN_NET_DIAG=1 prints per-second snapshot/sand diagnostics; the
   ## loopback smoke test (tools/test_net.sh) greps them.
 
+let dumpTick = (block:
+  let v = getEnv("ROCKRUN_NET_DUMP")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: write the terrain grid to /tmp/rockrun-grid-<who>.txt at
+  ## this tick so host and client grids can be diffed.
+
+proc dumpGrid(who: string) =
+  var text = ""
+  for code in world.terrainGrid():
+    text.add($code & " ")
+  writeFile("/tmp/rockrun-grid-" & who & ".txt", text)
+
+
 let netDiagWalk* = getEnv("ROCKRUN_NET_WALK") != ""
   ## ROCKRUN_NET_WALK=1 makes the local hero walk right (client: sent as
   ## input, host: applied to slot 0), so the input and terrain paths can
@@ -221,6 +240,8 @@ proc isClient*(): bool {.inline.} = session.role == nrClient
 proc stop*() =
   ## Tears the session down and frees the ENet host.
   resetClientEntities()
+  world.burstSink = nil
+  pendingFx.setLen(0)
   if session.host != nil:
     if session.peer != nil:
       disconnectNow(session.peer)
@@ -334,6 +355,26 @@ proc applyInput(slot: int; dx, dy: float32) =
 # Host: send helpers
 # ---------------------------------------------------------------------------
 
+proc onHostBurst(config: string; x, y: float32; count: int) =
+  ## world.burstSink: the host's authoritative simulation spawned a burst,
+  ## so the clients should see it too. Coalesced into one message per tick.
+  let code = fxCode(config)
+  if code == 0'u8 or count <= 0 or count > 255:
+    return
+  pendingFx.add(encodeFx(code, quantise(x), quantise(y), uint8(count)))
+
+proc flushFx() =
+  ## Host: ships the tick's bursts on the unreliable channel (a lost puff
+  ## is not worth a reliable round trip).
+  if pendingFx.len == 0 or session.host == nil or session.peers.len == 0:
+    pendingFx.setLen(0)
+    return
+  for data in pendingFx:
+    for _, peer in session.peers:
+      discard peer.send(data, channel = StateChannel, reliable = false)
+      inc session.fxSent
+  pendingFx.setLen(0)
+
 proc sendControl(peer: ptr ENetPeer; data: string) =
   if peer == nil or data.len == 0 or data.len > NetMaxMessageSize:
     return
@@ -386,8 +427,7 @@ proc sendTerrainDiffs() =
   var changes: seq[NetCellChange]
   for index in 0 ..< cellCount:
     if grid[index] != hostTerrainGrid[index]:
-      changes.add(NetCellChange(index: uint16(index),
-                                code: uint8(grid[index])))
+      changes.add(NetCellChange(index: uint16(index), code: grid[index]))
       if changes.len >= NetMaxTerrainChanges:
         break
   if changes.len == 0:
@@ -398,7 +438,7 @@ proc sendTerrainDiffs() =
   # Only the cells we actually sent become the new baseline; a cap hit
   # leaves the rest for the next tick.
   for change in changes:
-    hostTerrainGrid[change.index] = char(change.code)
+    hostTerrainGrid[change.index] = change.code
 
 # ---------------------------------------------------------------------------
 # Start / stop
@@ -417,6 +457,7 @@ proc startHost*(port: uint16; playerCount = 1): bool =
   session.slot = 0
   session.playerCount = playerCount
   session.connected = true
+  world.burstSink = onHostBurst
   resetTerrainSync()
   result = true
 
@@ -439,6 +480,13 @@ proc startClient*(host: string; port: uint16): bool =
 # Client: apply a received state to the local world (visual only)
 # ---------------------------------------------------------------------------
 
+var dumpPending = false
+
+var clientDiagPending = false
+  ## Set by applyState; the diagnostic is printed at end of frame, after
+  ## the tick's terrain diffs were applied, so the numbers describe the
+  ## same world state the host printed.
+
 proc heroPositions(s: NetState): string =
   result = ""
   for hero in s.heroes:
@@ -449,21 +497,38 @@ proc heroPositions(s: NetState): string =
     result.add(",")
     result.add($(dequantise(hero.y).int))
 
+proc emitClientDiag() =
+  ## Client diagnostic, end of frame.
+  if not clientDiagPending or not isClient():
+    return
+  clientDiagPending = false
+  let s = session.state
+  echo "NETDIAG client snapshots=", session.snapshotsReceived,
+       " tick=", s.tick, " phase=", s.phase, " heroes=", s.heroes.len,
+       " boulders=", s.boulders.len, " timeLeft=", s.timeLeft,
+       " localPlayers=", world.players.len,
+       " liveBoulders=", world.boulders.len, " liveGems=", world.gems.len,
+       " trackB=", clientBoulders.len, " trackG=", clientGems.len,
+       " slot=", session.slot, " heroes:", heroPositions(s),
+       " fxRecv=", session.fxReceived,
+       " sand=", world.sandCellCount(),
+       " grains=", world.totalGrainCount(),
+       " thash=", world.terrainHash(),
+       " diffs=", session.terrainDiffs
+
 proc applyState(s: NetState) =
   ## Client-side: mirror the host's world. Physics is not re-simulated -
   ## bodies are placed where the host says, so no determinism is needed.
   session.state = s
   session.lastStateTick = s.tick
   inc session.snapshotsReceived
-  if netDiag and session.snapshotsReceived mod 60 == 0:
-    echo "NETDIAG client snapshots=", session.snapshotsReceived,
-         " tick=", s.tick, " phase=", s.phase, " heroes=", s.heroes.len,
-         " boulders=", s.boulders.len, " timeLeft=", s.timeLeft,
-         " localPlayers=", world.players.len,
-         " liveBoulders=", world.boulders.len, " liveGems=", world.gems.len,
-         " trackB=", clientBoulders.len, " trackG=", clientGems.len,
-         " slot=", session.slot, " heroes:", heroPositions(s),
-         " sand=", world.sandCellCount()
+  if dumpTick != 0 and s.tick == dumpTick:
+    # Deferred to end of frame: the terrain diff for this tick may arrive
+    # in the same poll or a later one, and the dump must describe the
+    # world after the diffs were applied.
+    dumpPending = true
+  if netDiag and s.tick mod 60 == 0:
+    clientDiagPending = true
   gs.timeLeft = s.timeLeft
   gs.score = int(s.score)
   gs.collected = int(s.collected)
@@ -585,7 +650,7 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         gs.hudDirty = true
   of nmTerrain:
     if isClient():
-      var grid: string
+      var grid: seq[uint16]
       var width, height: int
       if decodeTerrain(data, grid, width, height):
         # The host's grid is authoritative: load the same cave for its
@@ -600,12 +665,24 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
     if isClient():
       var changes: seq[NetCellChange]
       if decodeTerrainDiff(data, changes):
+        inc session.terrainDiffs
         for change in changes:
           let index = int(change.index)
           if index < world.worldW * world.worldH:
             world.applyTerrainCell(index mod world.worldW,
                                    index div world.worldW, change.code)
         gs.hudDirty = true
+  of nmFx:
+    if isClient():
+      var code: uint8
+      var x, y: int16
+      var count: uint8
+      if decodeFx(data, code, x, y, count):
+        let config = fxConfig(code)
+        if config != "" and count > 0:
+          inc session.fxReceived
+          world.spawnBurstLocal(config,
+            newVector(dequantise(x), dequantise(y), 0.0'f32), int(count))
   of nmEvent:
     if isClient():
       var text: string
@@ -714,14 +791,20 @@ proc broadcastState*(s: NetState) =
   forgetDeadIds(boulderIds)
   forgetDeadIds(gemIds)
   forgetDeadIds(creatureIds)
+  if dumpTick != 0 and session.tick == dumpTick:
+    dumpGrid("host")
   if netDiag and session.tick mod 60 == 0:
     echo "NETDIAG host tick=", session.tick, " bytes=", data.len,
          " peers=", session.peers.len, " heroes=", s.heroes.len,
-         " boulders=", s.boulders.len, " sand=", world.sandCellCount()
+         " boulders=", s.boulders.len, " sand=", world.sandCellCount(),
+         " grains=", world.totalGrainCount(),
+         " thash=", world.terrainHash(),
+         " fxSent=", session.fxSent
   for _, peer in session.peers:
     sendState(peer, data)
     inc session.snapshotsSent
   sendTerrainDiffs()
+  flushFx()
 
 proc captureLocalInput*(dx, dy: float32) =
   ## Client: sends this tick's input to the host (unreliable).
@@ -738,9 +821,13 @@ proc hostFlush*() =
     session.host.flush()
 
 proc clientFlush*() =
-  ## Client: pushes queued packets out.
+  ## Client: pushes queued packets out, then prints the tick's diagnostic.
   if session.host != nil:
     session.host.flush()
+  if dumpPending:
+    dumpPending = false
+    dumpGrid("client")
+  emitClientDiag()
 
 proc sessionSummary*(): string =
   ## One-line state for the startup test / diagnostics.

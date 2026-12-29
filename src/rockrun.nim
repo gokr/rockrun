@@ -1104,8 +1104,11 @@ proc checkNetProtocol(): bool =
   var levelIndex, playerCount: uint8
   check(decodeLevelStart(encodeLevelStart(3, 2), levelIndex, playerCount) and
         levelIndex == 3 and playerCount == 2, "levelStart roundtrip")
-  let grid = "\x00\x01\x02\x03\x04\x01\x02\x03\x04\x00\x01\x02"
-  var gridOut: string
+  # Terrain cells are 16-bit now: the low byte is the kind and the high
+  # byte the fine-grain bitmask for refined sand.
+  let grid = @[0'u16, 1, 2, 3, 4, 0x100'u16 or 0x0005'u16, 0x100'u16 or 0xAAAA'u16,
+               3, 4, 0, 1, 2]
+  var gridOut: seq[uint16]
   var gridW, gridH: int
   check(decodeTerrain(encodeTerrain(grid, 4, 3), gridOut, gridW, gridH) and
         gridOut == grid and gridW == 4 and gridH == 3, "terrain roundtrip")
@@ -1116,9 +1119,9 @@ proc checkNetProtocol(): bool =
         "event roundtrip")
 
   # Terrain diff
-  var changesOut = @[NetCellChange(index: 0'u16, code: 0'u8),
-                     NetCellChange(index: 1299'u16, code: 3'u8),
-                     NetCellChange(index: 5'u16, code: 1'u8)]
+  var changesOut = @[NetCellChange(index: 0'u16, code: 0'u16),
+                     NetCellChange(index: 1299'u16, code: 3'u16),
+                     NetCellChange(index: 5'u16, code: 0x100'u16 or 0x0F0F'u16)]
   var changesIn: seq[NetCellChange]
   check(decodeTerrainDiff(encodeTerrainDiff(changesOut), changesIn) and
         changesIn == changesOut, "terrain diff roundtrip")
