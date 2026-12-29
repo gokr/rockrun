@@ -8,7 +8,7 @@ played with keyboard or an SDL-compatible game controller, has local
 co-op for 1–4 players, a start screen with per-controller miner picker, a
 credits screen, a looping Kevin MacLeod track per cave, SFX, particle/FX
 juice, a scroll-following group camera, resolution-independent rendering
-from 720p to 4K and five caves.
+from 720p to 4K and ten caves.
 
 ## Layout
 
@@ -49,7 +49,10 @@ from 720p to 4K and five caves.
   sounds (rock thuds, clinks, blasts, beeps); also writes
   `assets/miners.png`.
 - `tools/genlevels.py` — deterministic seeded cave generator; writes
-  `data/config/levels.ini` (included by `rockrun.ini`).
+  `data/config/levels.ini` (included by `rockrun.ini`). Ten caves
+  (`level1`..`level10`); `world.validateLevels` checks them at startup,
+  including a flood-fill from the spawn so no gem, exit or creature can
+  be sealed off behind steel or brick.
 - `website/server/` — the homepage server (`rockrunwebsite.nim` + nimble
   file); `website/rockrunwebsite` binary is gitignored.
 - `data/config/` — all ORX config: physics bodies, FX, input, viewports,

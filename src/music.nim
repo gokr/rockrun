@@ -10,6 +10,8 @@ import game
 const
   MenuTrack* = "MenuMusic"
   ## One track per cave, in level order. Level 1 uses the original theme.
+  ## Ten caves, five tracks: caves 6-10 reuse the set from the start, in the
+  ## same order (see `trackForPhase`).
   CaveTracks*: array[5, string] = [
     "GameMusic", "GameMusic2", "GameMusic3", "GameMusic4", "GameMusic5"
   ]
@@ -20,11 +22,13 @@ var
 
 proc trackForPhase(): string =
   ## Which track belongs to the current game phase: menu music in the
-  ## lobby/credits, otherwise the current cave's track.
+  ## lobby/credits, otherwise the current cave's track. Caves beyond the
+  ## fifth wrap around the track list (modulo, never clamped: a clamped
+  ## index would play the last track for every late cave).
   case gs.phase
   of phModeSelect: MenuTrack
   else:
-    let index = clamp(gs.levelIndex, 0, CaveTracks.high)
+    let index = max(0, gs.levelIndex) mod CaveTracks.len
     CaveTracks[index]
 
 proc playMusic*(config: string): bool =

@@ -41,6 +41,44 @@ def place_creature(g, x, y, symbol, name):
     g[y][x] = symbol
 
 
+def place_creature_near(g, x, y, symbol, name):
+    """Places a creature on the nearest open cell to (x, y) that keeps a
+    horizontally open neighbour (emit() requires one, so the wall-hugging
+    steering has a wall to hug from the start). Keeps hand-picked
+    coordinates forgiving when a cavern is later reshaped."""
+    h, w = len(g), len(g[0])
+    for radius in range(0, 14):
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                if max(abs(dx), abs(dy)) != radius:
+                    continue
+                cx, cy = x + dx, y + dy
+                if not (1 <= cx < w - 1 and 1 <= cy < h - 1):
+                    continue
+                if g[cy][cx] != EMPTY:
+                    continue
+                if not (g[cy][cx - 1] == EMPTY or g[cy][cx + 1] == EMPTY):
+                    continue
+                g[cy][cx] = symbol
+                return (cx, cy)
+    raise AssertionError((name, x, y, "no open cell near for creature"))
+
+
+def place_islands(g, islands):
+    """Fills rectangular dirt islands inside already-carved open space so a
+    big room is not a bare shell. Cells outside the open area are left
+    alone, so islands never punch through walls or corridors."""
+    h, w = len(g), len(g[0])
+    filled = 0
+    for x0, y0, sx, sy in islands:
+        for y in range(y0, y0 + sy):
+            for x in range(x0, x0 + sx):
+                if 1 <= x < w - 1 and 1 <= y < h - 1 and g[y][x] == EMPTY:
+                    g[y][x] = DIRT
+                    filled += 1
+    return filled
+
+
 def carve(g, x0, y0, x1, y1):
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
@@ -500,6 +538,310 @@ def level5():
     return emit("The Final Chamber", "Level5", g, 26, 450)
 
 
+def level6():
+    """The Shafts: a tall mine crossed by four open shafts. Everything you
+    dig falls the length of the cave, so the descent has to be timed."""
+    w, h = 40, 58
+    rng = random.Random(6061)
+    g = make_level(w, h)
+    reserved = set()
+    (px, py), (ex, ey) = (2, 2), (20, h - 4)
+    carve(g, 1, 1, 8, 4)
+    g[py][px] = START
+    g[2][4] = '2'
+    g[3][5] = '3'
+    g[4][6] = '4'
+    reserved |= {(x, y) for x in range(1, 9) for y in range(1, 5)}
+    reserved |= {(px, py), (ex, ey)}
+    # four long vertical shafts, staggered so the route snakes downward
+    for x0, y0, x1, y1 in ((10, 6, 12, 52), (17, 12, 19, 30),
+                           (24, 6, 26, 50), (31, 14, 33, 44)):
+        carve(g, x0, y0, x1, y1)
+    # connectors: start -> shaft 1 -> 2 -> 3 -> 4 and on to the bottom
+    carve(g, 8, 5, 12, 7)
+    carve(g, 12, 20, 19, 21)
+    carve(g, 19, 30, 26, 31)
+    carve(g, 26, 44, 33, 45)
+    carve(g, 12, 52, 26, 53)
+    carve(g, 22, 45, 24, 50)
+    carve(g, 17, 53, 23, 55)
+    # exit chamber at the very bottom, with a little headroom
+    carve(g, 16, 54, 24, 56)
+    g[ey][ex] = EXIT
+    # side chambers so the shafts are not the only route
+    carve(g, 3, 14, 9, 20)
+    carve(g, 3, 30, 9, 36)
+    carve(g, 3, 44, 9, 50)
+    carve(g, 34, 20, 37, 26)
+    carve(g, 34, 34, 37, 40)
+    # wall huggers patrol every shaft
+    bands = [(2, 5, w - 3, h - 3)]
+    scatter_big(g, rng, w, h, 1, 'Q', 4, reserved)
+    scatter_big(g, rng, w, h, 2, 'R', 1, reserved)
+    placed = scatter(g, rng, w, h, BOULDER, 54, reserved, bands)
+    for i, (bx, by) in enumerate(placed):
+        if i % 5 == 2:
+            g[by][bx] = 'o'
+    scatter(g, rng, w, h, GEM, 30, reserved, bands)
+    scatter_steel(g, rng, w, h, 6, reserved)
+    place_brick(g, rng, w, h, 8, reserved)
+    scatter_amoeba(g, rng, w, h, 2, reserved)
+    for cx, cy, sym in ((11, 16, 'f'), (18, 24, 'b'), (25, 34, 'f'),
+                        (32, 30, 'b'), (11, 40, 'f'), (25, 47, 'b')):
+        place_creature_near(g, cx, cy, sym, "The Shafts")
+    return emit("The Shafts", "Level6", g, 16, 420)
+
+
+def level7():
+    """Butterfly Garden: wide open gardens where the wall huggers do the
+    mining for you - drop a boulder on a butterfly and its blast turns the
+    surrounding cells into diamonds."""
+    w, h = 64, 34
+    rng = random.Random(7070)
+    g = make_level(w, h)
+    reserved = set()
+    (px, py), (ex, ey) = (2, 2), (w - 4, h - 4)
+    carve(g, 1, 1, 8, 4)
+    g[py][px] = START
+    g[2][4] = '2'
+    g[3][6] = '3'
+    g[4][7] = '4'
+    reserved |= {(x, y) for x in range(1, 9) for y in range(1, 5)}
+    reserved |= {(px, py), (ex, ey)}
+    # three long gardens
+    carve(g, 11, 6, 26, 14)
+    carve(g, 30, 5, 46, 12)
+    carve(g, 49, 8, 61, 18)
+    carve(g, 11, 19, 30, 27)
+    carve(g, 35, 16, 52, 24)
+    # dirt islands inside the gardens so they are not bare shells
+    place_islands(g, ((14, 8, 3, 2), (22, 11, 2, 2), (33, 7, 3, 2),
+                      (41, 10, 3, 1), (52, 11, 3, 3), (56, 15, 2, 2),
+                      (14, 21, 3, 2), (22, 25, 3, 1), (39, 19, 3, 2),
+                      (46, 22, 3, 2)))
+    # crawlways joining them
+    carve(g, 6, 8, 12, 9)
+    carve(g, 26, 10, 31, 11)
+    carve(g, 46, 8, 50, 9)
+    carve(g, 27, 22, 36, 23)
+    carve(g, 30, 28, 35, 30)
+    carve(g, 52, 24, 57, 25)
+    # exit alcove bottom-right
+    carve(g, w - 10, h - 5, w - 2, h - 4)
+    g[ey][ex] = EXIT
+    # dense brick walls (butterfly blasts wreck them) and boulders
+    bands = [(2, 5, w - 3, h - 3)]
+    scatter_big(g, rng, w, h, 1, 'Q', 5, reserved)
+    scatter_big(g, rng, w, h, 2, 'R', 2, reserved)
+    placed = scatter(g, rng, w, h, BOULDER, 66, reserved, bands)
+    for i, (bx, by) in enumerate(placed):
+        if i % 4 == 1:
+            g[by][bx] = 'o'
+    scatter(g, rng, w, h, GEM, 34, reserved, bands)
+    scatter_steel(g, rng, w, h, 8, reserved)
+    place_brick(g, rng, w, h, 18, reserved)
+    scatter_amoeba(g, rng, w, h, 3, reserved)
+    # the garden's inhabitants: mostly butterflies
+    for cx, cy, sym in ((16, 10, 'b'), (22, 8, 'b'), (36, 9, 'b'),
+                        (42, 8, 'b'), (55, 13, 'b'), (58, 11, 'b'),
+                        (17, 23, 'b'), (26, 20, 'b'), (44, 20, 'b'),
+                        (49, 22, 'b')):
+        place_creature_near(g, cx, cy, sym, "Butterfly Garden")
+    for cx, cy in ((12, 12), (31, 10), (61, 16), (12, 26), (35, 28)):
+        place_creature_near(g, cx, cy, 'f', "Butterfly Garden")
+    return emit("Butterfly Garden", "Level7", g, 22, 380)
+
+
+def level8():
+    """Slime Works: five amoeba blobs share the cave. Wall one in and it
+    turns into diamonds; let any of them grow past 200 cells and it turns
+    into boulders instead."""
+    w, h = 60, 34
+    rng = random.Random(8080)
+    g = make_level(w, h)
+    reserved = set()
+    (px, py), (ex, ey) = (w - 5, 3), (w // 2, h - 4)
+    carve(g, w - 8, 2, w - 2, 4)
+    g[py][px] = START
+    g[3][w - 7] = '2'
+    g[4][w - 9] = '3'
+    g[2][w - 6] = '4'
+    reserved |= {(x, y) for x in range(w - 9, w - 2) for y in range(2, 5)}
+    reserved |= {(px, py), (ex, ey)}
+    # vats linked by narrow necks, so a blob can be sealed off
+    for x0, y0, x1, y1 in ((8, 6, 18, 12), (24, 5, 34, 11),
+                           (40, 7, 52, 13), (12, 20, 24, 27),
+                           (34, 19, 46, 26)):
+        carve(g, x0, y0, x1, y1)
+    carve(g, 18, 9, 24, 10)
+    carve(g, 34, 8, 40, 9)
+    carve(g, 52, 12, 56, 18)
+    carve(g, 50, 15, 57, 18)
+    carve(g, 24, 24, 34, 25)
+    carve(g, 26, 12, 31, 16)
+    carve(g, 18, 27, 22, 30)
+    carve(g, 26, 27, 31, 29)
+    # exit crucible at the bottom centre, guarded
+    carve(g, w // 2 - 3, h - 5, w // 2 + 3, h - 4)
+    g[ey][ex] = EXIT
+    g[h - 4][w // 2 - 5] = 'Q'
+    g[h - 4][w // 2 + 5] = 'Q'
+    reserved |= {(w // 2 - 5, h - 4), (w // 2 + 5, h - 4)}
+    bands = [(2, 5, w - 3, h - 3)]
+    scatter_big(g, rng, w, h, 1, 'Q', 5, reserved)
+    scatter_big(g, rng, w, h, 2, 'R', 2, reserved)
+    placed = scatter(g, rng, w, h, BOULDER, 60, reserved, bands)
+    for i, (bx, by) in enumerate(placed):
+        if i % 5 == 3:
+            g[by][bx] = 'o'
+    scatter(g, rng, w, h, GEM, 26, reserved, bands)
+    scatter_steel(g, rng, w, h, 10, reserved)
+    place_brick(g, rng, w, h, 10, reserved)
+    scatter_amoeba(g, rng, w, h, 5, reserved)
+    # a few creatures patrol the crawlways
+    for cx, cy, sym in ((21, 9, 'f'), (37, 8, 'b'), (28, 14, 'b'),
+                        (20, 29, 'f'), (44, 20, 'b'), (12, 24, 'f')):
+        place_creature_near(g, cx, cy, sym, "Slime Works")
+    return emit("Slime Works", "Level8", g, 18, 400)
+
+
+def level9():
+    """The Grand Cavern: the biggest cave in the game. Three long halls,
+    cave-wide boulder fields and a lot of ground to cover before the clock
+    runs out."""
+    w, h = 88, 50
+    rng = random.Random(9090)
+    g = make_level(w, h)
+    reserved = set()
+    (px, py), (ex, ey) = (3, 3), (w // 2, h - 5)
+    carve(g, 1, 1, 10, 7)
+    g[py][px] = START
+    g[3][6] = '2'
+    g[4][8] = '3'
+    g[5][9] = '4'
+    reserved |= {(x, y) for x in range(1, 11) for y in range(1, 8)}
+    reserved |= {(px, py), (ex, ey)}
+    # upper gallery, grand hall, lower gallery and the deep mine
+    carve(g, 14, 10, 52, 17)
+    carve(g, 20, 22, 68, 33)
+    carve(g, 12, 38, 46, 43)
+    carve(g, 52, 36, 78, 42)
+    # dirt pillars and ledges break up the open halls
+    for x in range(26, 64, 9):
+        for y in (25, 28, 31):
+            g[y][x] = DIRT
+    for x in range(58, 86, 4):
+        g[15][x] = DIRT
+    place_islands(g, ((18, 12, 4, 2), (30, 14, 4, 2), (44, 12, 4, 2),
+                      (56, 14, 4, 2), (24, 24, 3, 3), (42, 27, 3, 3),
+                      (58, 24, 4, 3), (66, 29, 3, 2), (16, 40, 4, 2),
+                      (28, 41, 4, 2), (40, 39, 3, 2), (58, 39, 4, 2),
+                      (70, 38, 4, 2)))
+    # shafts and crawlways that stitch the halls together
+    carve(g, 8, 7, 16, 9)
+    carve(g, 4, 9, 9, 20)
+    carve(g, 50, 18, 56, 21)
+    carve(g, 74, 14, 80, 21)
+    carve(g, 78, 22, 84, 34)
+    carve(g, 30, 34, 38, 37)
+    carve(g, 60, 34, 68, 37)
+    carve(g, 46, 37, 52, 39)
+    # exit crucible bottom centre, entered straight from the lower gallery
+    carve(g, w // 2 - 4, h - 6, w // 2 + 4, h - 3)
+    g[ey][ex] = EXIT
+    g[h - 5][w // 2 - 6] = 'R'
+    g[h - 5][w // 2 + 6] = 'R'
+    reserved |= {(w // 2 - 6, h - 5), (w // 2 + 6, h - 5)}
+    bands = [(2, 4, w - 3, h - 3)]
+    scatter_big(g, rng, w, h, 1, 'Q', 10, reserved)
+    scatter_big(g, rng, w, h, 2, 'R', 5, reserved)
+    placed = scatter(g, rng, w, h, BOULDER, 150, reserved, bands)
+    for i, (bx, by) in enumerate(placed):
+        if i % 4 == 2:
+            g[by][bx] = 'o'
+    scatter(g, rng, w, h, GEM, 62, reserved, bands)
+    scatter_steel(g, rng, w, h, 16, reserved)
+    place_brick(g, rng, w, h, 18, reserved)
+    scatter_amoeba(g, rng, w, h, 6, reserved)
+    # creatures: a firefly and a butterfly in every hall
+    for cx, cy, sym in ((20, 13, 'f'), (44, 14, 'b'), (30, 25, 'b'),
+                        (56, 30, 'f'), (82, 30, 'b'), (20, 40, 'f'),
+                        (40, 41, 'b'), (60, 39, 'f'), (74, 38, 'b'),
+                        (70, 26, 'b'), (16, 16, 'f')):
+        place_creature_near(g, cx, cy, sym, "The Grand Cavern")
+    return emit("The Grand Cavern", "Level9", g, 40, 620)
+
+
+def level10():
+    """The Crucible: the last and tightest cave. Everything is closer, the
+    boulders are bigger and the exit sits under a guard of huge rocks."""
+    w, h = 64, 38
+    rng = random.Random(1010)
+    g = make_level(w, h)
+    reserved = set()
+    (px, py), (ex, ey) = (2, 2), (w // 2, h - 5)
+    carve(g, 1, 1, 8, 5)
+    g[py][px] = START
+    g[2][4] = '2'
+    g[3][6] = '3'
+    g[4][7] = '4'
+    reserved |= {(x, y) for x in range(1, 9) for y in range(1, 6)}
+    reserved |= {(px, py), (ex, ey)}
+    # four hugging chambers around a central stack
+    carve(g, 11, 8, 24, 16)
+    carve(g, 39, 8, 52, 16)
+    carve(g, 11, 21, 24, 29)
+    carve(g, 39, 21, 52, 29)
+    place_islands(g, ((14, 10, 3, 2), (20, 14, 2, 2), (42, 10, 3, 2),
+                      (48, 14, 2, 2), (14, 23, 3, 2), (20, 27, 2, 2),
+                      (42, 23, 3, 2), (48, 27, 2, 2)))
+    # crawlways: start -> west chambers, and around the central stack
+    carve(g, 6, 6, 12, 8)
+    carve(g, 4, 9, 10, 20)
+    carve(g, 12, 17, 22, 19)
+    carve(g, 24, 12, 40, 14)
+    carve(g, 52, 12, 58, 13)
+    carve(g, 56, 14, 61, 23)
+    carve(g, 24, 24, 40, 26)
+    carve(g, 12, 30, 22, 32)
+    carve(g, 23, 31, 29, 32)
+    carve(g, 42, 30, 52, 32)
+    # exit crucible, guarded by huge rocks
+    carve(g, w // 2 - 3, h - 6, w // 2 + 3, h - 4)
+    g[ey][ex] = EXIT
+    g[h - 5][w // 2 - 5] = 'R'
+    g[h - 5][w // 2 + 5] = 'R'
+    g[h - 5][w // 2 - 8] = 'Q'
+    g[h - 5][w // 2 + 8] = 'Q'
+    reserved |= {(w // 2 - 5, h - 5), (w // 2 + 5, h - 5),
+                 (w // 2 - 8, h - 5), (w // 2 + 8, h - 5)}
+    # the central stack is solid rock: steel ring with a hollow core
+    carve(g, 27, 16, 37, 23)
+    for x in range(27, 38, 3):
+        g[16][x] = STEEL
+        g[23][x] = STEEL
+    for y in range(16, 24):
+        g[y][27] = STEEL
+        g[y][37] = STEEL
+    reserved |= {(x, y) for x in range(27, 38) for y in range(16, 24)}
+    bands = [(2, 6, w - 3, h - 3)]
+    scatter_big(g, rng, w, h, 1, 'Q', 7, reserved)
+    scatter_big(g, rng, w, h, 2, 'R', 4, reserved)
+    placed = scatter(g, rng, w, h, BOULDER, 78, reserved, bands)
+    for i, (bx, by) in enumerate(placed):
+        if i % 3 == 1:
+            g[by][bx] = 'o'
+    scatter(g, rng, w, h, GEM, 34, reserved, bands)
+    scatter_steel(g, rng, w, h, 10, reserved)
+    place_brick(g, rng, w, h, 14, reserved)
+    scatter_amoeba(g, rng, w, h, 4, reserved)
+    for cx, cy, sym in ((17, 12, 'b'), (46, 12, 'f'), (17, 25, 'f'),
+                        (46, 25, 'b'), (32, 18, 'b'), (32, 21, 'f'),
+                        (58, 18, 'b'), (15, 30, 'f')):
+        place_creature_near(g, cx, cy, sym, "The Crucible")
+    return emit("The Crucible", "Level10", g, 24, 480)
+
+
 if __name__ == '__main__':
     parts = ["; Rockrun levels - generated by tools/genlevels.py",
              "; '#' brick wall  'W' steel wall  '.' dirt  ' ' empty",
@@ -507,7 +849,8 @@ if __name__ == '__main__':
              "; 'E' exit  'f' firefly  'b' butterfly  'a' amoeba",
              "; '@'/'2'/'3'/'4' player spawns (P1-P4)",
              ""]
-    for fn in (level1, level2, level3, level4, level5):
+    for fn in (level1, level2, level3, level4, level5,
+               level6, level7, level8, level9, level10):
         parts.append(fn())
         parts.append("")
     out = '\n'.join(parts)

@@ -901,6 +901,35 @@ proc loadWorld*(index: int): bool =
 
   result = buildWorld(level)
 
+proc reachableFrom(level: LevelDef; startX, startY: int): seq[bool] =
+  ## Flood fill over cells the player can dig through or walk in: anything
+  ## except steel and brick walls. Returns a per-cell mask (row major).
+  let
+    w = level.rows[0].len
+    h = level.rows.len
+  result = newSeq[bool](w * h)
+  if startX < 0 or startX >= w or startY < 0 or startY >= h:
+    return
+  var queue: seq[tuple[x, y: int]] = @[(startX, startY)]
+  result[startY * w + startX] = true
+  var head = 0
+  while head < queue.len:
+    let (x, y) = queue[head]
+    inc head
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+      let nx = x + dx
+      let ny = y + dy
+      if nx < 0 or nx >= w or ny < 0 or ny >= h:
+        continue
+      let index = ny * w + nx
+      if result[index]:
+        continue
+      let symbol = level.rows[ny][nx]
+      if symbol == 'W' or symbol == '#':
+        continue
+      result[index] = true
+      queue.add((nx, ny))
+
 proc validateLevels*(): bool =
   ## Config-only sanity check used by the startup test.
   for i in 0 ..< gs.levelCount:
@@ -909,11 +938,18 @@ proc validateLevels*(): bool =
       echo "Startup check failed: reading level ", i + 1
       return false
 
-    var spawnCount, exits, gemCount = 0
+    var
+      spawnCount, exits, gemCount = 0
+      spawnX = -1
+      spawnY = -1
     for y, row in level.rows:
       for x, symbol in row:
         case symbol
-        of '@', '2', '3', '4': inc spawnCount
+        of '@', '2', '3', '4':
+          inc spawnCount
+          if spawnX < 0:
+            spawnX = x
+            spawnY = y
         of 'E': inc exits
         of 'D': inc gemCount
         of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'a': discard
@@ -940,4 +976,18 @@ proc validateLevels*(): bool =
         gemCount < level.needed:
       echo "Startup check failed: invalid counts in level ", i + 1
       return false
+
+    # Every gem, the exit and every creature must be reachable from the
+    # first spawn: a cave walled off by steel or brick can never be won,
+    # and a generated map must not silently seal a pocket off.
+    let
+      w = level.rows[0].len
+      reach = reachableFrom(level, spawnX, spawnY)
+    for y, row in level.rows:
+      for x, symbol in row:
+        if symbol in {'D', 'E', 'f', 'b', 'a'}:
+          if not reach[y * w + x]:
+            echo "Startup check failed: '", symbol, "' at ", x, ",", y,
+                 " is walled off from the spawn in level ", i + 1
+            return false
   result = true
