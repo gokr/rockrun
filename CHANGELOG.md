@@ -27,6 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Amoeba colonies turning into boulders desynced and hung network
+  clients.** The snapshot entity counts (heroes/boulders/gems/creatures)
+  were `uint8`; an amoeba colony that grows to its 200-cell limit turns
+  into boulders, which on a big cave pushed the world past 255 rocks. The
+  count then wrapped: the client read a truncated boulder list and parsed
+  the remainder of the message as garbage gems/creatures - the colony
+  appeared to become empty space, and the client churned object creation
+  and destruction every tick until it stalled. The counts are `uint16`
+  now, `decodeState` requires the reader to land exactly on the end of the
+  message (so a desynchronised field is rejected rather than decoded into
+  nonsense), and the boulder entry lost the fields a client never used
+  (`vx`, `vy`, `spin` - it has no simulation) with the rotation quantised
+  to a 16-bit turn, keeping a 520-boulder snapshot at 5.7 KB.
+  `NetProtocolVersion` is 2.
+- **Removed the `--sand` option.** The experimental loose-sand mechanic
+  (boulders pressing refined grains dynamic) never earned its keep: it was
+  off by default, heavy on large caves, and not replicated over the
+  network. Refined sand is simply static again, and a boulder resting on a
+  grain still eats it.
 - **Client-side Pause/Restart desynced the cave.** On a client those keys
   acted locally: `setEnginePaused(false)` re-enabled the physics simulation
   the client disables on purpose, and `reloadLevel()` reloaded the cave

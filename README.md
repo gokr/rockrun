@@ -257,9 +257,6 @@ Optional flags:
   (e.g. `--resolution 1920x1080` or `3840x2160`); the default window is
   1280x720.
 - `--fullscreen` — start in fullscreen at the monitor's native mode.
-- `--sand` — enable loose sand: boulders press refined sand grains
-  dynamic so thin dirt can collapse under their weight. Off by default
-  because the collapse cascades can get heavy on larger caves.
 
 ## Testing
 

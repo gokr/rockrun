@@ -116,6 +116,33 @@ proc convertAll(cells: seq[tuple[x, y: int]]; config: string;
     world.queueCellSpawn(cell.x, cell.y, config)
   lastOutcome = outcome
 
+proc forceTooBig*() =
+  ## Test hook: run the "too big" conversion right now, so the
+  ## amoeba -> boulder path can be exercised without growing 200 cells.
+  let cells = liveCells()
+  if cells.len > 0:
+    convertAll(cells, "Boulder", asTooBig)
+
+proc forceGrow*(count: int) =
+  ## Test hook: spread the amoeba by `count` cells instantly, so a test can
+  ## reach the "too big" limit (AmoebaMaxCells) without waiting.
+  var added = 0
+  var guard = 0
+  while added < count and guard < count * 50:
+    inc guard
+    let cells = liveCells()
+    if cells.len == 0:
+      break
+    let cell = cells[rng.rand(cells.high)]
+    let dir = AmoebaDirs[rng.rand(3)]
+    let nx = cell.x + dir.x
+    let ny = cell.y + dir.y
+    if growable(nx, ny):
+      world.clearCell(nx, ny)
+      world.markAmoebaCell(nx, ny)
+      world.queueCellSpawn(nx, ny, "Amoeba")
+      inc added
+
 proc tick() =
   ## One amoeba tick: the original ProcessAmoeba sweep.
   let cells = liveCells()

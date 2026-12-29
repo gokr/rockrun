@@ -13,7 +13,7 @@
 import std/math
 
 const
-  NetProtocolVersion* = 1'u8
+  NetProtocolVersion* = 2'u8
   ## World units per quantisation step (1/8 unit).
   NetPosScale* = 8.0'f32
 
@@ -40,14 +40,17 @@ type
     x*, y*: int16 ## quantised position
     respawnTimer*, invulnTimer*: float32
     vx*, vy*: float32
+    inputSeq*: uint32 ## last input from this hero's client the host applied
 
   NetBoulder* = object
     id*: uint32
     kind*: uint8 ## 0 small, 1 classic, 2 big, 3 huge
     x*, y*: int16
-    vx*, vy*: float32
-    angle*: float32 ## world rotation in radians
-    spin*: float32 ## angular velocity
+    angle*: uint16 ## world rotation as a fraction of a full turn
+    ## No velocity/spin: a client has no physics simulation (it places
+    ## bodies from the snapshot), so those would be dead weight - and the
+    ## snapshot has to stay small: an amoeba colony turning into boulders
+    ## can push a cave to ~370 rocks.
 
   NetGem* = object
     id*: uint32
@@ -95,6 +98,20 @@ proc quantise*(value: float32): int16 {.inline.} =
 proc dequantise*(value: int16): float32 {.inline.} =
   ## Fixed point -> world unit.
   value.float32 / NetPosScale
+
+proc quantiseAngle*(radians: float32): uint16 {.inline.} =
+  ## World rotation (radians, any range) -> a fraction of a full turn.
+  ## Wrapping keeps a boulder that has rolled several revolutions inside
+  ## the 16-bit range with sub-degree precision.
+  const FullTurn = 2.0'f32 * PI
+  var turns = radians / FullTurn
+  turns = turns - floor(turns)
+  uint16(round(turns * 65536.0'f32)) and 0xFFFF'u16
+
+proc dequantiseAngle*(value: uint16): float32 {.inline.} =
+  ## Fraction of a turn -> radians.
+  const FullTurn = 2.0'f32 * PI
+  value.float32 / 65536.0'f32 * FullTurn
 
 # ---------------------------------------------------------------------------
 # Byte buffer writer / reader (little endian)
@@ -348,7 +365,7 @@ proc encodeState*(s: NetState): string =
   w.putU8(s.levelIndex)
   w.putU8(uint8(s.phase))
   w.putU8(s.flags)
-  w.putU8(uint8(s.heroes.len))
+  w.putU16(uint16(s.heroes.len))
   for hero in s.heroes:
     w.putU8(hero.index)
     w.putU8(hero.character)
@@ -361,22 +378,20 @@ proc encodeState*(s: NetState): string =
     w.putF32(hero.vy)
     w.putF32(hero.respawnTimer)
     w.putF32(hero.invulnTimer)
-  w.putU8(uint8(s.boulders.len))
+    w.putU32(hero.inputSeq)
+  w.putU16(uint16(s.boulders.len))
   for boulder in s.boulders:
     w.putU32(boulder.id)
     w.putU8(boulder.kind)
     w.putI16(boulder.x)
     w.putI16(boulder.y)
-    w.putF32(boulder.vx)
-    w.putF32(boulder.vy)
-    w.putF32(boulder.angle)
-    w.putF32(boulder.spin)
-  w.putU8(uint8(s.gems.len))
+    w.putU16(boulder.angle)
+  w.putU16(uint16(s.gems.len))
   for gem in s.gems:
     w.putU32(gem.id)
     w.putI16(gem.x)
     w.putI16(gem.y)
-  w.putU8(uint8(s.creatures.len))
+  w.putU16(uint16(s.creatures.len))
   for creature in s.creatures:
     w.putU32(creature.id)
     w.putU8(creature.kind)
@@ -399,7 +414,7 @@ proc decodeState*(data: string; s: var NetState): bool =
   s.levelIndex = r.getU8(ok)
   s.phase = r.getU8(ok)
   s.flags = r.getU8(ok)
-  let heroCount = r.getU8(ok).int
+  let heroCount = r.getU16(ok).int
   for _ in 0 ..< heroCount:
     var hero: NetHero
     hero.index = r.getU8(ok)
@@ -413,27 +428,25 @@ proc decodeState*(data: string; s: var NetState): bool =
     hero.vy = r.getF32(ok)
     hero.respawnTimer = r.getF32(ok)
     hero.invulnTimer = r.getF32(ok)
+    hero.inputSeq = r.getU32(ok)
     s.heroes.add(hero)
-  let boulderCount = r.getU8(ok).int
+  let boulderCount = r.getU16(ok).int
   for _ in 0 ..< boulderCount:
     var boulder: NetBoulder
     boulder.id = r.getU32(ok)
     boulder.kind = r.getU8(ok)
     boulder.x = r.getI16(ok)
     boulder.y = r.getI16(ok)
-    boulder.vx = r.getF32(ok)
-    boulder.vy = r.getF32(ok)
-    boulder.angle = r.getF32(ok)
-    boulder.spin = r.getF32(ok)
+    boulder.angle = r.getU16(ok)
     s.boulders.add(boulder)
-  let gemCount = r.getU8(ok).int
+  let gemCount = r.getU16(ok).int
   for _ in 0 ..< gemCount:
     var gem: NetGem
     gem.id = r.getU32(ok)
     gem.x = r.getI16(ok)
     gem.y = r.getI16(ok)
     s.gems.add(gem)
-  let creatureCount = r.getU8(ok).int
+  let creatureCount = r.getU16(ok).int
   for _ in 0 ..< creatureCount:
     var creature: NetCreature
     creature.id = r.getU32(ok)
@@ -444,7 +457,10 @@ proc decodeState*(data: string; s: var NetState): bool =
   s.exitPresent = r.getU8(ok) != 0
   s.exitX = r.getI16(ok)
   s.exitY = r.getI16(ok)
-  result = ok
+  # The reader must land exactly on the end of the message. Without this a
+  # desynchronised field (e.g. a truncated entity count) can "decode"
+  # cleanly into nonsense.
+  result = ok and r.atEnd()
 
 # ---------------------------------------------------------------------------
 # Terrain diff (host -> client, reliable): only the cells that changed

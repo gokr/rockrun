@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[algorithm, os, options, sets, strutils, tables]
+import std/[algorithm, math, os, options, sets, strutils, tables]
 import norx
 import enet
 import game
@@ -72,6 +72,8 @@ type
     peers*: Table[int, ptr ENetPeer]
     ## Slots whose peer has the full terrain grid for the current cave.
     terrainAcked*: Table[int, bool]
+    ## Host: per-slot sequence number of the last client input applied.
+    appliedInputSeq*: Table[int, uint32]
     ## Latest state received (client) for HUD/rendering.
     state*: NetState
     ## Input actions queued from the local player (client).
@@ -95,6 +97,51 @@ var
 # Host-side terrain shadow: the grid the clients were last told about.
 # Compared against the live world each tick; only changed cells are sent.
 var hostTerrainGrid: seq[uint32]
+
+# Client-side prediction of the local hero's movement.
+#
+# The host is still authoritative, but waiting a round trip before your own
+# hero moves feels laggy (it is very visible on a LAN). So the client
+# applies its own input immediately (a simple dead-reckoned position
+# integration, no physics), remembers the inputs it sent, and reconciles
+# when the host's snapshot arrives:
+#   * the snapshot says which input sequence the host has applied;
+#   * the host's position for our hero is the TRUTH at that sequence;
+#   * we re-apply the still-unacknowledged inputs on top of it.
+# Small differences are smoothed over a few frames, large ones (a wall, a
+# respawn, a push) snap immediately.
+const
+  NetPredictionMaxError = 24.0'f32 ## snap instead of smoothing above this
+  NetPredictionSmooth = 0.35'f32 ## fraction of the remaining error per tick
+  ## Inputs kept for replay: at 60 Hz this is 1 s of history, far more than
+  ## any plausible round trip.
+  NetPredictionHistory = 60
+
+type
+  PredictedInput* = object
+    seqNo*: uint32
+    dx*, dy*: float32
+
+var
+  ## Inputs sent but not yet acknowledged by the host, oldest first.
+  pendingInputs: seq[PredictedInput]
+  ## Visual correction still to be applied to the local hero:
+  ## (predicted - authoritative) at the last reconciliation.
+  predictionError*: tuple[x, y: float32]
+  ## Diagnostics.
+  predictionCorrections*: int
+  predictionSnaps*: int
+  predictionMaxError*: float32
+
+# Delayed delivery when ROCKRUN_NET_LAG is set: {dueTick, data}.
+var
+  delayedStates: seq[tuple[dueTick: uint32, data: string]]
+  delayedInputs: seq[tuple[dueTick: uint32, data: string, peer: ptr ENetPeer]]
+  lagClock: uint32
+  ## Monotonic frame counter for the latency simulation. NOT the world tick:
+  ## a client's currentTick() is lastStateTick, which stays 0 until the
+  ## first snapshot is applied - scheduling a delay against it deadlocks
+  ## (the first snapshot is delayed forever).
 
 # Client-side: snapshot id -> the local object drawing it.
 var
@@ -144,9 +191,7 @@ proc reconcileBoulders(s: NetState) =
       clientBoulders[entry.id] = obj
     discard obj.setWorldPosition(newVector(
       dequantise(entry.x), dequantise(entry.y), world.BoulderZ))
-    discard obj.setSpeed(newVector(entry.vx, entry.vy, 0.0'f32))
-    discard obj.setWorldRotation(entry.angle)
-    discard obj.setAngularVelocity(entry.spin)
+    discard obj.setWorldRotation(dequantiseAngle(entry.angle))
   var doomed: seq[uint32]
   for id in clientBoulders.keys:
     if id notin seen:
@@ -304,6 +349,29 @@ proc hostCrushProbe*() =
        " heroPos=", hp.fX, ",", hp.fY,
        " boulderKind=", objectKind(boulder), " mass=", boulder.getMass()
 
+let netPredictOn = getEnv("ROCKRUN_NET_NOPREDICT") == ""
+  ## Test hook: ROCKRUN_NET_NOPREDICT=1 disables client-side prediction so
+  ## the old round-trip behaviour can be compared against it.
+
+let netAmoebaTick* = (block:
+  let v = getEnv("ROCKRUN_NET_AMOEBA")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: on the host, force the amoeba "too big" conversion (all
+  ## amoeba cells become boulders) at this tick.
+
+let netAmoebaGrowTick* = (block:
+  let v = getEnv("ROCKRUN_NET_AMOEBA_GROW")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: on the host, grow the amoeba colony to its limit at this
+  ## tick (it then turns into boulders on the next amoeba tick).
+
+let netLagTicks* = (block:
+  let v = getEnv("ROCKRUN_NET_LAG")
+  if v == "": 0 else: (try: parseInt(v) except ValueError: 0))
+  ## Test hook: simulate WAN latency by holding incoming snapshots/inputs
+  ## for this many ticks before processing them, so client-side prediction
+  ## can be measured (loopback RTT is ~0 and hides the effect).
+
 let netClientKeyTick* = (block:
   let v = getEnv("ROCKRUN_NET_CLIENT_KEY")
   if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
@@ -416,7 +484,8 @@ proc buildState*(tick: uint32): NetState =
       vx: speed.fX,
       vy: speed.fY,
       respawnTimer: hero.respawnTimer,
-      invulnTimer: hero.invulnTimer)
+      invulnTimer: hero.invulnTimer,
+      inputSeq: session.appliedInputSeq.getOrDefault(hero.index, 0'u32))
     if hero.down:
       netHero.flags = netHero.flags or NetHeroFlagDown
     if hero.invulnTimer > 0.0:
@@ -429,16 +498,12 @@ proc buildState*(tick: uint32): NetState =
     if world.isDestroyed(boulder):
       continue
     let position = boulder.getWorldPosition()
-    let speed = boulder.getSpeed()
     result.boulders.add(NetBoulder(
       id: entityId(boulderIds, boulder),
       kind: world.netBoulderKind(boulder),
       x: quantise(position.fX),
       y: quantise(position.fY),
-      vx: speed.fX,
-      vy: speed.fY,
-      angle: boulder.getWorldRotation(),
-      spin: boulder.getAngularVelocity()))
+      angle: quantiseAngle(boulder.getWorldRotation())))
 
   for gem in world.gems:
     if world.isDestroyed(gem):
@@ -672,7 +737,82 @@ proc emitClientDiag() =
        " sand=", world.sandCellCount(),
        " grains=", world.totalGrainCount(),
        " thash=", world.terrainHash(),
-       " diffs=", session.terrainDiffs
+       " diffs=", session.terrainDiffs,
+       " predCorr=", predictionCorrections,
+       " predSnap=", predictionSnaps,
+       " predMaxErr=", predictionMaxError.int,
+       " pending=", pendingInputs.len
+
+proc reconcileLocalHero(hero: ptr Player; netHero: NetHero;
+                        authoritativeX, authoritativeY: float32) =
+  ## Client-side prediction reconciliation for our own hero.
+  ##
+  ## The host's position is the truth *at the input sequence it echoes*.
+  ## Drop every input the host has already consumed, then replay the ones
+  ## still in flight on top of the host's position. That keeps the hero
+  ## moving without waiting for the round trip while never letting the
+  ## client's guess drift away from the simulation.
+  let acked = netHero.inputSeq
+  # Forget inputs the host has applied (and anything older).
+  var firstPending = 0
+  while firstPending < pendingInputs.len and
+      pendingInputs[firstPending].seqNo <= acked:
+    inc firstPending
+  if firstPending > 0:
+    pendingInputs = pendingInputs[firstPending .. ^1]
+  # Replay what is still outstanding.
+  var predictedX = authoritativeX
+  var predictedY = authoritativeY
+  for input in pendingInputs:
+    predictedX += input.dx * PlayerSpeed / NetTickRate
+    predictedY += input.dy * PlayerSpeed / NetTickRate
+  let current = hero.obj.getWorldPosition()
+  # The prediction has been running locally: compare where we drew the
+  # hero against where the host's truth + replayed inputs says it is.
+  let errorX = predictedX - current.fX
+  let errorY = predictedY - current.fY
+  let errorLen = sqrt(errorX * errorX + errorY * errorY)
+  if errorLen > predictionMaxError:
+    predictionMaxError = errorLen
+  inc predictionCorrections
+  if errorLen > NetPredictionMaxError:
+    # A real disagreement (blocked by a wall, pushed by a boulder, a
+    # respawn): trust the host immediately instead of smearing it out.
+    inc predictionSnaps
+    discard hero.obj.setWorldPosition(newVector(predictedX, predictedY,
+                                                current.fZ))
+    predictionError = (0.0'f32, 0.0'f32)
+  else:
+    # Small disagreement: remember it and let the per-frame smoothing in
+    # updatePrediction() absorb it, so the sprite glides instead of
+    # popping.
+    predictionError = (errorX, errorY)
+    discard hero.obj.setWorldPosition(newVector(
+      predictedX - errorX, predictedY - errorY, current.fZ))
+  discard hero.obj.setSpeed(newVector(netHero.vx, netHero.vy, 0.0'f32))
+
+proc updatePrediction*(deltaTime: float32) =
+  ## Client, once per frame: absorb the last reconciliation's residual
+  ## error so a correction glides in over a few frames.
+  if predictionError.x == 0.0'f32 and predictionError.y == 0.0'f32:
+    return
+  if world.players.len == 0 or session.slot >= world.players.len:
+    predictionError = (0.0'f32, 0.0'f32)
+    return
+  let hero = addr world.players[session.slot]
+  if hero.obj == nil or world.isDestroyed(hero.obj):
+    predictionError = (0.0'f32, 0.0'f32)
+    return
+  let stepX = predictionError.x * NetPredictionSmooth
+  let stepY = predictionError.y * NetPredictionSmooth
+  let position = hero.obj.getWorldPosition()
+  discard hero.obj.setWorldPosition(newVector(position.fX + stepX,
+                                              position.fY + stepY,
+                                              position.fZ))
+  predictionError.x -= stepX
+  predictionError.y -= stepY
+  if abs(predictionError.x) < 0.05'f32 and abs(predictionError.y) < 0.05'f32:
+    predictionError = (0.0'f32, 0.0'f32)
 
 proc applyState(s: NetState) =
   ## Client-side: mirror the host's world. Physics is not re-simulated -
@@ -723,10 +863,14 @@ proc applyState(s: NetState) =
       continue
     if hero.obj == nil:
       continue
-    discard hero.obj.setWorldPosition(newVector(
-      dequantise(netHero.x), dequantise(netHero.y),
-      hero.obj.getWorldPosition().fZ))
-    discard hero.obj.setSpeed(newVector(netHero.vx, netHero.vy, 0.0'f32))
+    let authoritativeX = dequantise(netHero.x)
+    let authoritativeY = dequantise(netHero.y)
+    if index == session.slot and netPredictOn:
+      reconcileLocalHero(hero, netHero, authoritativeX, authoritativeY)
+    else:
+      discard hero.obj.setWorldPosition(newVector(
+        authoritativeX, authoritativeY, hero.obj.getWorldPosition().fZ))
+      discard hero.obj.setSpeed(newVector(netHero.vx, netHero.vy, 0.0'f32))
     hero.lives = int(netHero.lives)
     hero.character = int(netHero.character)
     hero.down = (netHero.flags and NetHeroFlagDown) != 0
@@ -886,22 +1030,16 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
   else:
     discard
 
-proc handleState(peer: ptr ENetPeer; data: string) =
-  if not isClient() or not data.withinLimit(NetMaxMessageSize):
-    return
-  if msgKind(data) != nmState:
-    return
+proc processStateData(data: string) =
+  ## Decode and apply one snapshot (already past any simulated latency).
   var state: NetState
   if decodeState(data, state):
     session.lastSnapshotSize = data.len
     if state.tick >= session.lastStateTick:
       applyState(state)
 
-proc handleInput(peer: ptr ENetPeer; data: string) =
-  if not isHost() or not data.withinLimit(NetMaxMessageSize):
-    return
-  if msgKind(data) != nmInput:
-    return
+proc processInputData(peer: ptr ENetPeer; data: string) =
+  ## Decode and apply one client input line.
   var seqNo: uint32
   var dx, dy: float32
   if not decodeInput(data, seqNo, dx, dy):
@@ -910,7 +1048,30 @@ proc handleInput(peer: ptr ENetPeer; data: string) =
   for slot, candidate in session.peers:
     if candidate == peer:
       applyInput(slot, dx, dy)
+      # Echo the sequence back in the snapshot so the client knows which of
+      # its inputs the host has consumed (client-side prediction).
+      session.appliedInputSeq[slot] = seqNo
       return
+
+proc handleState(peer: ptr ENetPeer; data: string) =
+  if not isClient() or not data.withinLimit(NetMaxMessageSize):
+    return
+  if msgKind(data) != nmState:
+    return
+  if netLagTicks > 0:
+    delayedStates.add((lagClock + netLagTicks.uint32, data))
+    return
+  processStateData(data)
+
+proc handleInput(peer: ptr ENetPeer; data: string) =
+  if not isHost() or not data.withinLimit(NetMaxMessageSize):
+    return
+  if msgKind(data) != nmInput:
+    return
+  if netLagTicks > 0:
+    delayedInputs.add((lagClock + netLagTicks.uint32, data, peer))
+    return
+  processInputData(peer, data)
 
 proc pollEvents*(deltaTime: float32) =
   ## Drains ENet once per frame. Called from updateGame before the game
@@ -918,6 +1079,24 @@ proc pollEvents*(deltaTime: float32) =
   if session.host == nil:
     return
   session.connectStarted += deltaTime
+  if netLagTicks > 0:
+    # Release messages whose simulated latency has elapsed.
+    inc lagClock
+    let now = lagClock
+    var i = 0
+    while i < delayedStates.len:
+      if delayedStates[i].dueTick <= now:
+        processStateData(delayedStates[i].data)
+        delayedStates.delete(i)
+      else:
+        inc i
+    var j = 0
+    while j < delayedInputs.len:
+      if delayedInputs[j].dueTick <= now:
+        processInputData(delayedInputs[j].peer, delayedInputs[j].data)
+        delayedInputs.delete(j)
+      else:
+        inc j
   var event: NetEvent
   while session.host.poll(event, 0):
     case event.kind
@@ -993,14 +1172,46 @@ proc broadcastState*(s: NetState) =
   sendTerrainDiffs()
   flushFx()
 
-proc captureLocalInput*(dx, dy: float32) =
-  ## Client: sends this tick's input to the host (unreliable).
+proc predictStep(dx, dy: float32; deltaTime: float32) =
+  ## Advance the local hero by one tick of its own input. Deliberately the
+  ## same simple integration movement.nim applies to an unblocked hero
+  ## (absolute velocity, no gravity) - the host's physics still decides
+  ## what really happens (walls, boulders, pushes); this is only the
+  ## dead-reckoning that hides the round trip.
+  if world.players.len == 0 or session.slot >= world.players.len:
+    return
+  let hero = addr world.players[session.slot]
+  if hero.obj == nil or hero.down or hero.respawnTimer > 0.0:
+    return
+  if dx == 0.0'f32 and dy == 0.0'f32:
+    return
+  let position = hero.obj.getWorldPosition()
+  # Same speed movement.nim uses, applied to the step.
+  let stepX = dx * PlayerSpeed * deltaTime
+  let stepY = dy * PlayerSpeed * deltaTime
+  let predictedX = position.fX + stepX
+  let predictedY = position.fY + stepY
+  discard hero.obj.setWorldPosition(newVector(predictedX, predictedY,
+                                              position.fZ))
+  discard hero.obj.setSpeed(newVector(dx * PlayerSpeed, dy * PlayerSpeed,
+                                      0.0'f32))
+
+proc captureLocalInput*(dx, dy: float32; deltaTime: float32 = 1.0'f32 / 60.0'f32) =
+  ## Client: sends this tick's input to the host (unreliable) and applies it
+  ## to the local hero right away so movement never waits for the round
+  ## trip. The input is remembered until the host acknowledges it.
   if not isClient() or session.peer == nil or not session.connected:
     return
   inc session.lastInputSeq
   if session.peer.send(encodeInput(session.lastInputSeq, dx, dy),
                        channel = StateChannel, reliable = false):
     inc session.inputsSent
+  pendingInputs.add(PredictedInput(seqNo: session.lastInputSeq, dx: dx,
+                                   dy: dy))
+  if pendingInputs.len > NetPredictionHistory:
+    pendingInputs.delete(0)
+  if netPredictOn:
+    predictStep(dx, dy, deltaTime)
 
 proc hostFlush*() =
   ## Host: pushes queued reliable control packets out.

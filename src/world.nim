@@ -62,8 +62,6 @@ const
   ## Sub-grid size per cell (4x4) and block size in pixels.
   SubGrid* = 4
   SubBlock* = CellSize / SubGrid.float32
-  ## Maximum grains that may become loose simultaneously (--sand option).
-  MaxLooseGrains = 300
   ## Safety cap on queued cell spawns per frame (blast + amoeba growth).
   MaxPendingSpawns = 512
 
@@ -86,9 +84,8 @@ var
   worldMinX*, worldMaxX*, worldMinY*, worldMaxY*: float32
   sandCells*: seq[SandCell]
   fineGrains*: seq[ptr orxOBJECT]
-  ## Every live 8px sand grain, in one flat list. Grains are dynamic only
-  ## after a boulder activates them (see activateGrainColumn), so this is
-  ## the single source of truth for digging - never stale pointers.
+  ## Every live 8px sand grain, in one flat list - the single source of
+  ## truth for digging, so it never holds stale pointers.
   grainCounts*: seq[int]
   ## Per-cell live grain counts (creature steering hint).
   blocks*: seq[CellBlock]
@@ -114,10 +111,6 @@ var
   ## (reset by the caller; used to trigger the dig animation).
   digDustFlip = false
   ## Alternates so dust bursts appear on ~50% of dug blocks.
-  looseSandEnabled* = false
-  ## Opt-in experimental loose sand (--sand): boulders turn pressed sand
-  ## grains dynamic so they give way.
-  looseGrainCount = 0
   pendingSpawns: seq[tuple[x, y: int, config: string]]
 
 proc playerObj*(): ptr orxOBJECT =
@@ -577,42 +570,6 @@ proc refineSand*(gameObject: ptr orxOBJECT) =
       fineGrains.add(sub)
       inc grainCounts[cellIndex(cx, cy)]
   cell.refined = true
-
-proc activateGrainColumn*(grain: ptr orxOBJECT) =
-  ## A boulder presses on this fine grain: the grains around the contact
-  ## turn dynamic so they can give way - the column above the contact
-  ## (the pile wedged by the boulder) plus a cone below (repose-angle
-  ## failure). Only active with --sand; otherwise grains stay static.
-  ## The number of loose grains is capped so collapses can't cascade into
-  ## a physics meltdown.
-  if not looseSandEnabled:
-    return
-  if looseGrainCount >= MaxLooseGrains:
-    return
-  if grain == nil or isDestroyed(grain):
-    return
-  let (cx, cy) = cellOf(grain.getWorldPosition())
-  if cx < 0 or cx >= worldW or cy < 0 or cy >= worldH:
-    return
-  for candidate in fineGrains:
-    if isDestroyed(candidate):
-      continue
-    let (gx, gy) = cellOf(candidate.getWorldPosition())
-    let below = gy - cy
-    if below < -3 or below > 3:
-      continue
-    # Widening cone below the contact, pure column above it.
-    let maxSpread = (if below > 0: min(below, 2) else: 0)
-    if abs(gx - cx) > maxSpread:
-      continue
-    let body = cast[ptr orxBODY](
-      internal_orxObject_GetStructure(candidate, STRUCTURE_ID_BODY))
-    if body != nil and isDynamic(body) == orxFALSE:
-      discard setDynamic(body, orxTRUE)
-      discard candidate.setSpeed(newVector(0.0, 2.0, 0.0))
-      inc looseGrainCount
-      if looseGrainCount >= MaxLooseGrains:
-        return
 
 proc digSand*(gameObject: ptr orxOBJECT; digger: ptr orxOBJECT = nil) =
   ## Contact-triggered digging: refine big blocks, destroy fine ones.

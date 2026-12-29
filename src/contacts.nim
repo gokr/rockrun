@@ -316,10 +316,9 @@ proc processContact(contact: Contact) =
       if rockOnRock:
         gs.rockRockThudCount += 1
       discard boulder.addSound(boulderImpactSound(boulder))
-    # A resting boulder beds into loose (refined) sand: it slowly eats the
-    # grain it rests on, dust and all. Coarse blocks never sink.
+    # A resting boulder beds into refined sand: it slowly eats the grain
+    # it rests on, dust and all. Coarse blocks never sink.
     if objectKind(other).startsWith("SandFine"):
-      world.activateGrainColumn(other)
       if gs.worldClockTime - gs.lastSink >= 0.35:
         gs.lastSink = gs.worldClockTime
         world.destroySmallSand(other)

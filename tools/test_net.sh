@@ -244,6 +244,39 @@ else
 fi
 rm -f "$KEYHOST" "$KEYCLIENT"
 
+# Amoeba "too big" -> boulders: a colony that grows to the limit turns into
+# boulders, which can push a cave past 255 rocks. The snapshot entity counts
+# used to be uint8, so the client truncated the list, desynchronised and
+# read the rest of the stream as garbage gems/creatures ("turns into empty
+# space") and then churned objects every tick until it hung.
+AMOEBA_PORT=$((PORT + 4))
+AMOEBAHOST=$(mktemp)
+AMOEBACLIENT=$(mktemp)
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_AMOEBA_GROW=200 ROCKRUN_NET_AMOEBA=240 \
+  ./rockrun -c test.ini --host "$AMOEBA_PORT" > "$AMOEBAHOST" 2>&1 &
+AMOEBA_PID=$!
+sleep 4
+ROCKRUN_NET_DIAG=1 timeout 16 \
+  ./rockrun -c test.ini --connect "127.0.0.1:$AMOEBA_PORT" > "$AMOEBACLIENT" 2>&1
+kill "$AMOEBA_PID" 2>/dev/null
+host_b=$(grep -a "NETDIAG host" "$AMOEBAHOST" | tail -1 | sed -n 's/.*boulders=\([0-9]*\).*/\1/p')
+client_b=$(grep -a "client snapshots=" "$AMOEBACLIENT" | tail -1 | sed -n 's/.*boulders=\([0-9]*\).*/\1/p')
+if [ -n "$host_b" ] && [ -n "$client_b" ] && [ "$host_b" = "$client_b" ] && \
+    [ "$host_b" -gt 255 ]; then
+  echo "  [OK] amoeba->boulder overshoot replicated ($client_b boulders)"
+else
+  echo "  [FAIL] amoeba->boulder overshoot lost track (host=$host_b client=$client_b)"
+  tail -3 "$AMOEBACLIENT"
+  fail=1
+fi
+if grep -aqi "exception" "$AMOEBACLIENT"; then
+  echo "  [FAIL] client raised an exception during the amoeba conversion"
+  fail=1
+else
+  echo "  [OK] client survived the amoeba conversion (no hang, no exception)"
+fi
+rm -f "$AMOEBAHOST" "$AMOEBACLIENT"
+
 if [ "$fail" -ne 0 ]; then
   echo
   echo "--- host log tail"

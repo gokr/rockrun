@@ -92,11 +92,19 @@ Design (see `src/net.nim`, `src/netproto.nim`):
   input and snapshot streams, so a lost snapshot never blocks a level
   load. Messages are routed by message kind, not by channel - both
   directions share the unreliable channel (input up, snapshots down).
+- **Entity counts are 16-bit and the decoder is strict.** They used to be
+  `uint8`, which wrapped when an amoeba colony hit its 200-cell limit and
+  turned into boulders on a big cave (Level 9 starts with 167): the client
+  read a truncated boulder list and parsed the rest of the message as
+  garbage gems - the colony looked like it became empty space and the
+  client churned objects every tick. `decodeState` now also requires the
+  reader to land exactly on the end of the message, so a desynchronised
+  field is rejected instead of decoding into nonsense.
 - **Snapshot.** The host packs the whole world every tick: heroes
   (slot, miner, animation, flags, lives, position, velocity, timers),
-  boulders (stable id, size, position, velocity, **rotation and angular
-  velocity** - without those the client showed stones sliding without
-  spinning), gems, creatures, exit, plus score/quota/time/phase/flags. A full cave is a few hundred bytes
+  boulders (stable id, size, position, rotation - as a 16-bit fraction of
+  a turn; no velocity/spin, because a client has no simulation), gems,
+  creatures, exit, plus score/quota/time/phase/flags. A full cave is a few hundred bytes
   (Level 1: 430 bytes), well below `NetMaxMessageSize`.
 - **The full terrain grid has its own size limit** (`NetMaxTerrainMessageSize`
   = 64 KB): with 4-byte cell codes Level 9 (88x50) needs ~17.6 KB, far

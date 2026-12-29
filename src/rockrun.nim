@@ -269,7 +269,6 @@ proc runFinalChecksMp() =
 
 let startupTest = "--startup-test" in commandLineParams()
 let startupTestMp = "--startup-test-mp" in commandLineParams()
-let looseSand = "--sand" in commandLineParams()
 
 # Network options (see src/net.nim):
 #   --host [PORT]          listen server; this process also plays slot 1
@@ -476,7 +475,6 @@ proc reloadLevel() =
 proc startRun() =
   ## Begins the run with the joined players (P1 always in).
   gs.playerCount = max(1, gs.joined.count(true))
-  world.looseSandEnabled = looseSand
   resetRun()
   menu.hideMenu()
   creatures.clearCreatures()
@@ -826,14 +824,15 @@ proc updateClientFrame(deltaTime: float32) =
     # After the host's countdown the snapshot phase takes over.
     gs.phaseTimer -= deltaTime
 
-proc sendClientInput() =
-  ## Sends this tick's input for the local hero to the host.
+proc sendClientInput(deltaTime: float32) =
+  ## Sends this tick's input for the local hero to the host and applies it
+  ## locally right away (client-side prediction).
   if world.players.len == 0 or net.session.slot >= world.players.len:
     return
   var direction = movement.inputDirection(world.players[net.session.slot])
   if net.netDiagWalk:
     direction = (1.0'f32, 0.0'f32)
-  net.captureLocalInput(direction.x, direction.y)
+  net.captureLocalInput(direction.x, direction.y, deltaTime)
 
 proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if isActive("Quit") or (net.netQuitTick != 0 and
@@ -898,7 +897,8 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     updateCamera(deltaTime)
     ui.updateUi(deltaTime)
     music.updateMusic()
-    sendClientInput()
+    net.updatePrediction(deltaTime)
+    sendClientInput(deltaTime)
     # Snapshot reconciliation destroys and creates objects just like the
     # host's game logic does, so the deferred delete/spawn queues must be
     # flushed here too - otherwise a dug cell or a collected gem keeps
@@ -910,6 +910,19 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
 
   if net.netCrushTick != 0 and net.session.tick >= net.netCrushTick:
     net.hostCrushProbe()
+
+  if net.netAmoebaTick != 0 and net.session.tick == net.netAmoebaTick:
+    # Test hook: force the amoeba to "too big" so its conversion into
+    # boulders goes through the network path.
+    amoeba.forceTooBig()
+    echo "NETDIAG amoeba forced too big at tick ", net.session.tick,
+         " boulders=", world.boulders.len
+
+  if net.netAmoebaGrowTick != 0 and net.session.tick == net.netAmoebaGrowTick:
+    # Grow the colony until it hits the "too big" limit, like a real run.
+    amoeba.forceGrow(500)
+    echo "NETDIAG amoeba grown at tick ", net.session.tick,
+         " boulders=", world.boulders.len
 
   if net.isHost() and net.netSpinTest and world.boulders.len > 0:
     # Test hook: spin one boulder so rotation replication is observable.
@@ -1186,7 +1199,7 @@ proc checkNetProtocol(): bool =
   stateOut.heroes.add(NetHero(index: 1, character: 0, anim: 1, lives: 3,
     x: quantise(-5.0), y: quantise(7.0)))
   stateOut.boulders.add(NetBoulder(id: 7, kind: 3, x: quantise(32.0),
-    y: quantise(0.0), vx: 1.0, vy: 300.0))
+    y: quantise(0.0), angle: quantiseAngle(1.25)))
   stateOut.gems.add(NetGem(id: 9, x: quantise(-1.5), y: quantise(2.5)))
   stateOut.creatures.add(NetCreature(id: 11, kind: 1, x: quantise(3.0),
     y: quantise(4.0)))
@@ -1202,11 +1215,32 @@ proc checkNetProtocol(): bool =
         abs(stateIn.heroes[0].vx - 235.0) < 0.01 and
         stateIn.boulders.len == 1 and stateIn.boulders[0].kind == 3 and
         abs(dequantise(stateIn.boulders[0].y)) < 0.125 and
+        abs(dequantiseAngle(stateIn.boulders[0].angle) - 1.25) < 0.001 and
         stateIn.gems.len == 1 and stateIn.gems[0].id == 9 and
         stateIn.creatures.len == 1 and stateIn.creatures[0].kind == 1 and
         stateIn.exitPresent and
         abs(dequantise(stateIn.exitX) - 64.0) < 0.125,
         "state roundtrip")
+
+  # Entity counts must not lie: an amoeba colony that grows to the limit
+  # turns into 200 boulders, which on the biggest caves pushes the world
+  # past 255 boulders. The count used to be a uint8, so the snapshot
+  # truncated and the reader desynchronised ("boulders, then garbage gems").
+  var big = NetState(tick: 1, timeLeft: 100.0)
+  for i in 0 ..< 400:
+    big.boulders.add(NetBoulder(id: uint32(i + 1), kind: 1'u8,
+      x: quantise(i.float32 * 4.0), y: quantise(0.0), angle: 0'u16))
+  big.gems.add(NetGem(id: 9001, x: quantise(-1.0), y: quantise(-2.0)))
+  var bigIn: NetState
+  check(decodeState(encodeState(big), bigIn) and
+        bigIn.boulders.len == 400 and bigIn.gems.len == 1 and
+        bigIn.gems[0].id == 9001,
+        "snapshot with >255 boulders (amoeba overshoot) roundtrip")
+  # ... and a corrupted/truncated snapshot must be rejected, not silently
+  # decoded into nonsense.
+  let good = encodeState(big)
+  check(not decodeState(good[0 ..< good.len - 5], bigIn),
+        "truncated snapshot rejected")
 
   # A snapshot of the live world must encode and decode. (This check runs
   # before the first level is loaded, so the world may still be empty;
@@ -1525,7 +1559,6 @@ proc init(): orxSTATUS {.cdecl.} =
 
   resetRun()
   resetCharacters()
-  world.looseSandEnabled = looseSand
   if startupTest or startupTestMp:
     gs.playerCount = (if startupTestMp: 2 else: 1)
     testScenario = (if startupTestMp: ScenarioMp else: Scenario)
@@ -1643,9 +1676,6 @@ Networked multiplayer
 
 Game
   --level N                   start the run on cave N (1-based)
-  --sand                      enable experimental loose sand: boulders
-                              press refined grains loose so thin dirt can
-                              collapse under their weight
 
 Testing
   --startup-test              run the scripted single-player test and exit
