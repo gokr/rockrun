@@ -270,10 +270,14 @@ let startupTestMp = "--startup-test-mp" in commandLineParams()
 let looseSand = "--sand" in commandLineParams()
 
 proc setEnginePaused(paused: bool) =
-  ## Zeroes dt for the whole core clock: physics and logic freeze while
-  ## rendering and input polling keep working.
-  discard setModifier(coreClock, CLOCK_MODIFIER_MULTIPLY,
-                      (if paused: 0.0 else: 1.0).orxFLOAT)
+  ## Freezes the physics simulation while our update callback (rendering,
+  ## input, HUD) keeps running.
+  ##
+  ## NOTE: a CLOCK_MODIFIER_MULTIPLY of 0.0 is a NO-OP in ORX (0 means
+  ## "modifier disabled"), so boulders kept falling while paused before.
+  ## orxPhysics_EnableSimulation(false) really freezes the sim but still
+  ## lets updateGame run, which is what we want for a pause menu.
+  enableSimulation(not paused)
 
 var
   windowedWidth: orxU32 = 1280
@@ -775,7 +779,9 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if hasBeenActivated("TakeScreenshot"):
     discard screenshots.takeScreenshot()
 
-  contacts.processContacts()
+  # Persist the actual pause semantics: the sim only runs when playing.
+  if gs.phase != phPaused:
+    contacts.processContacts()
 
   case gs.phase
   of phModeSelect:
