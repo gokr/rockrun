@@ -1,0 +1,26 @@
+name: rockrun-website
+
+services:
+  web:
+    # Built on wowbagger by Arcane, like roadslesstaken/ktd2/ratatosk: the
+    # image is built on the host itself, so no registry push is needed.
+    # The context is this website/ directory (Arcane syncs only the directory
+    # holding this compose file, see wowbagger AGENTS.md "syncDirectory").
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # <project>-<service>:latest is the wowbagger convention for a locally
+    # built image; Arcane classifies the tag as local instead of checking an
+    # unresolvable registry.
+    image: rockrun-website-web:latest
+    container_name: rockrun-website
+    restart: unless-stopped
+    # Bound on all interfaces because Caddy reaches services through
+    # host.docker.internal (the docker bridge gateway); a loopback-only bind
+    # returns 502. Public access is blocked by the Netcup firewall and the
+    # DOCKER-USER drop rule - see wowbagger AGENTS.md.
+    ports:
+      - "18094:8080"
+    environment:
+      PORT: "8080"
+      STATIC_DIR: /app/public

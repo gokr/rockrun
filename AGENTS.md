@@ -50,13 +50,65 @@ from 720p to 4K and five caves.
   `assets/miners.png`.
 - `tools/genlevels.py` — deterministic seeded cave generator; writes
   `data/config/levels.ini` (included by `rockrun.ini`).
+- `website/server/` — the homepage server (`rockrunwebsite.nim` + nimble
+  file); `website/rockrunwebsite` binary is gitignored.
 - `data/config/` — all ORX config: physics bodies, FX, input, viewports,
   HUD, start/credits screens, sounds/music, levels, plus `test.ini`
   overrides for automated runs.
 - `data/ASSETS.md` — full asset provenance and licenses.
 - `docs/MULTIPLAYER.md` — co-op design as implemented + race-mode plan.
 - `assets/` — supplied crew/logo artwork, app icon, preview gallery
-  (`assets/index.html`); `website/` — standalone homepage.
+  (`assets/index.html`).
+- `website/` — the standalone homepage served at https://www.rockrun.win:
+  `index.html`, `rockrun.css`, `assets/`, plus `server/rockrunwebsite.nim`
+  (a Nim + MummyX HTTP server), `Dockerfile` and `docker-compose.yml`. See
+  "Homepage (www.rockrun.win)" below.
+
+## Homepage (www.rockrun.win)
+
+The homepage is deployed as a container on `wowbagger`, the same way ktd2
+(www.krampe.se) is: a small server in the repo that serves the static site
+and can grow server-side features (release feed, counters, newsletter) later.
+
+- `website/server/rockrunwebsite.nim` — MummyX (github.com/gokr/mummy, fork
+  of guzba/mummy) HTTP server: `GET/HEAD /**` serves `STATIC_DIR` (with
+  dot-segment rejection, a Content-Type table, `no-cache` for HTML and a 1h
+  cache for assets), `GET/HEAD /healthz` returns `{"status":"ok"}`, and
+  `/api/*` is reserved (404 until features exist). `--healthcheck` performs a
+  real loopback GET of `/healthz` for the container healthcheck (no curl in
+  the runtime image).
+- `website/Dockerfile` — multi-stage: `nimlang/nim:2.2.8` builds the binary,
+  `debian:bookworm-slim` (apt-upgraded) runs it as uid 10001 `site`. Build
+  context is `website/` alone; the game/ORX build is never involved.
+- `website/docker-compose.yml` — project `rockrun-website`, service `web`,
+  image `rockrun-website-web:latest`, host port `18094:8080`. Locally built
+  by Arcane (`build:` + `<project>-<service>:latest` convention).
+
+Local development:
+
+```bash
+cd website/server && nimble build      # needs mummyx, see the nimble file
+STATIC_DIR=.. ./rockrunwebsite         # http://localhost:8080
+```
+
+Deploy (Arcane GitOps sync `rockrun-website`, repo `gokr/rockrun`, branch
+`main`, `composePath` `website/docker-compose.yml`, `syncDirectory: true`):
+
+```bash
+arcane-cli gitops sync rockrun-website        # pull the pushed commit
+arcane-cli projects build rockrun-website     # a sync alone never rebuilds
+arcane-cli projects redeploy rockrun-website --yes
+curl -fsS https://www.rockrun.win/healthz
+```
+
+**Gotcha (same as flatout-landing):** `syncDirectory` must be `true`, and
+`arcane-cli gitops update` has no flag for it — use the raw API PUT. With
+`false` only the compose file lands and the `build:` block fails with
+dockerfile not found.
+
+Caddy (`gokr/wowbagger`, `caddy/Caddyfile`) terminates TLS for `www.rockrun.win`
+and `rockrun.win` (apex redirecting to www) and proxies to
+`host.docker.internal:18094`; `18094` must be in the `DOCKER-USER` drop list.
 
 ## Build
 

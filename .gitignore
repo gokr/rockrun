@@ -7,6 +7,8 @@
 # Test artifacts
 /screenshots/
 /.scratch/
+# Homepage server binary (built by website/server or the Dockerfile)
+/website/server/rockrunwebsite
 # Vagrant machine state (Vagrantfile is tracked)
 .vagrant/
 
