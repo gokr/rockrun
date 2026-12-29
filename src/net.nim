@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[os, options, sets, strutils, tables]
+import std/[os, options, sets, tables]
 import norx
 import enet
 import game
