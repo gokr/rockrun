@@ -7,8 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
+Five new caves, the homepage is live, and a batch of control and art fixes.
+
 ### Added
 
+- Five new caves, taking the run from five to ten (`LevelCount = 10`):
+  "The Shafts" (a 40x58 vertical mine crossed by four open shafts),
+  "Butterfly Garden" (wide gardens full of butterflies and brick),
+  "Slime Works" (five competing amoeba colonies), "The Grand Cavern"
+  (88x50, the biggest cave in the game) and "The Crucible" (four chambers
+  around a steel-ringed stack, with huge guards at the exit). All are
+  generated deterministically by `tools/genlevels.py` and start with room
+  for four players.
+- Startup validation now flood-fills each cave from the first spawn: a gem,
+  the exit or a creature walled off behind steel or brick fails the config
+  check instead of shipping an unwinnable cave.
 - Homepage https://www.rockrun.win is live: a Nim + MummyX server in
   `website/server/rockrunwebsite.nim` serves the static site and reserves
   `/api/*` for future server-side features. Deployed as the container
@@ -30,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cave music wraps around the five tracks for caves 6-10 (`modulo` instead
+  of `clamp` in `music.trackForPhase`); clamping would have played the
+  last track for every late cave.
 - Fullscreen toggle moved to `F11` and screenshots to `F12` (F and H are
   now P4 movement keys); start-screen hints updated.
 - More recognisable miners: Gus gets a bushy chin beard with a moustache,

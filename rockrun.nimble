@@ -1,6 +1,6 @@
 # Package
 
-version       = "1.2.0"
+version       = "1.3.0"
 author        = "Göran Krampe"
 description   = "Rockrun - a physics-based Boulder Dash successor built with the Norx wrapper for the ORX game engine"
 license       = "MIT"
