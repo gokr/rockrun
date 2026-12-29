@@ -421,22 +421,33 @@ proc cellHasBody(x, y: int): bool =
         return true
   result = false
 
-proc blastArea*(cx, cy: int; toDiamonds: bool) =
-  ## Classic Boulder Dash 3x3 creature explosion: every cell around the
-  ## blast is wrecked - brick walls, sand and amoeba all go. Steel walls
-  ## survive (the original's SetCellButPreserveSteelWall). A butterfly's
-  ## blast leaves a diamond wherever it is not standing on a boulder, a
-  ## gem or a hero; a firefly's leaves empty space. Replacements are
-  ## queued for next frame, once the old bodies are really gone from the
-  ## physics world.
-  for oy in -1 .. 1:
-    for ox in -1 .. 1:
+proc blastArea*(cx, cy: int; toDiamonds: bool;
+                radius = 1; hurtHeroes = false): int =
+  ## (See below: returns how many amoeba cells the blast caught.)
+  ## Classic Boulder Dash creature explosion: every cell around the blast
+  ## is wrecked - brick walls, sand and amoeba all go. Steel walls survive
+  ## (the original's SetCellPreserveSteelWall). A butterfly's blast leaves
+  ## a diamond wherever it is not standing on a boulder, a gem or a hero;
+  ## a firefly's leaves empty space.
+  ##
+  ## Radius 1 is the original 3x3. A firefly's blast is bigger (radius 2,
+  ## 5x5) and hurts: heroes in the blast zone die, creatures are blown up
+  ## in a chain and boulders are shattered. That is what makes a firefly a
+  ## hazard rather than just a rock with a puff of dust.
+  ##
+  ## Replacements are queued for next frame, once the old bodies are
+  ## really gone from the physics world.
+  for oy in -radius .. radius:
+    for ox in -radius .. radius:
       let x = cx + ox
       let y = cy + oy
       if x < 0 or x >= worldW or y < 0 or y >= worldH:
         continue
-      if blocks[cellIndex(x, y)].kind == cbSteel:
+      let kind = blocks[cellIndex(x, y)].kind
+      if kind == cbSteel:
         continue
+      if kind == cbAmoeba:
+        inc result
       let occupied = cellHasBody(x, y)
       clearCell(x, y)
       if toDiamonds and not occupied:

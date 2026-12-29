@@ -141,6 +141,50 @@ proc spawnCreature*(configName: string; cx, cy: int;
     creatures[index].blockedCells = blockedNeighbours(creatures[index])
     # Choose the first leg on update, after all spawn cells are reserved.
 
+proc explodeCreature*(gameObject: ptr orxOBJECT)
+  ## Forward declaration: hurtAround chains other creatures through it.
+
+const
+  FireflyBlastRadius* = 2
+  ## Firefly blast is 5x5 (radius 2 around the creature's cell).
+
+proc hurtAround(position: orxVECTOR; cellX, cellY, radius: int) =
+  ## Everything caught in a firefly blast dies: heroes and other creatures
+  ## (chained - each one explodes too, but with a mark so a chain cannot
+  ## recurse forever), and boulders shatter into nothing.
+  let blastRadius = radius.float32 * CellSize
+  for hero in world.players:
+    if hero.obj == nil or hero.down or hero.invulnTimer > 0.0:
+      continue
+    let hp = hero.obj.getWorldPosition()
+    if abs(hp.fX - position.fX) <= blastRadius and
+        abs(hp.fY - position.fY) <= blastRadius:
+      discard world.killPlayer(hero.index, "Blown up by a firefly")
+  # Other creatures in the blast are simply consumed - the original has no
+  # chain explosions (BDCFF creatureInfo: "Chain explosions do not occur (a
+  # butterfly caught in another butterfly's explosion does not in turn
+  # explode, creating even more diamonds)"). Their records are dropped so
+  # nothing dereferences the destroyed bodies.
+  var kept: seq[Creature]
+  for creature in creatures:
+    if creature.obj != nil and not world.isDestroyed(creature.obj):
+      let cp = creature.obj.getWorldPosition()
+      if abs(cp.fX - position.fX) <= blastRadius and
+          abs(cp.fY - position.fY) <= blastRadius:
+        world.destroyObject(creature.obj)
+        continue
+    kept.add(creature)
+  creatures = kept
+  # Boulders in the blast shatter.
+  let bouldersCopy = world.boulders
+  for boulder in bouldersCopy:
+    if boulder == nil or world.isDestroyed(boulder):
+      continue
+    let bp = boulder.getWorldPosition()
+    if abs(bp.fX - position.fX) <= blastRadius and
+        abs(bp.fY - position.fY) <= blastRadius:
+      world.destroyObject(boulder)
+
 proc explodeCreature*(gameObject: ptr orxOBJECT) =
   ## A boulder crushed the creature, classic Boulder Dash style: a
   ## butterfly bursts into diamonds, a firefly explodes to empty space
@@ -160,14 +204,25 @@ proc explodeCreature*(gameObject: ptr orxOBJECT) =
   let (cellX, cellY) = world.cellOf(position)
   let hero = world.playerObj()
   if kind == ckFirefly:
-    world.spawnBurst("DustPuff", position, 6)
+    # A firefly is the dangerous one: a real explosion, not a puff. Bigger
+    # blast (5x5), a heavy dust storm plus a fireball, screen shake, and
+    # everything caught in it dies - heroes, other creatures (chained),
+    # and boulders shatter.
+    world.spawnBurst("DustPuff", position, 18)
+    world.spawnBurst("Explosion", position, 10)
     if hero != nil:
       discard hero.addSound("ExplodeSound")
+    gs.shake = max(gs.shake, 14.0'f32)
+    discard world.blastArea(cellX, cellY, toDiamonds = false,
+                            radius = FireflyBlastRadius, hurtHeroes = true)
+    hurtAround(position, cellX, cellY, FireflyBlastRadius)
   else:
-    world.spawnBurst("GemSparkle", position, 5)
+    # A butterfly is the useful one: it bursts into diamonds and, if the
+    # blast reaches the slime, crystallises the whole amoeba colony.
+    world.spawnBurst("GemSparkle", position, 8)
     if hero != nil:
       discard hero.addSound("GlassSound")
-  world.blastArea(cellX, cellY, toDiamonds = (kind == ckButterfly))
+    discard world.blastArea(cellX, cellY, toDiamonds = true, radius = 1)
   world.destroyObject(gameObject)
   gs.hudDirty = true
 

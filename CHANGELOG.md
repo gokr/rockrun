@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Firefly explosions are now real explosions.** A firefly blast is a 5x5
+  (radius 2) detonation instead of a 3x3 puff: a fireball plus a heavy dust
+  storm, screen shake, and everything caught in it dies - heroes, other
+  creatures (consumed, not chained: the original has no chain explosions)
+  and boulders, which shatter.
+- **A butterfly blast on amoeba crystallises it.** A butterfly exploding
+  next to the slime turns the amoeba cells it catches into diamonds (the
+  original's rule: a butterfly's explosion fills its 3x3 with diamonds
+  wherever it is not steel or occupied).
 - `--help` / `-h`: prints all options (display, network, game, testing)
   and controls, then exits before ORX opens a window.
 - **Networked multiplayer** (host-authoritative listen server): run

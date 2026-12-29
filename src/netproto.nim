@@ -13,7 +13,7 @@
 import std/math
 
 const
-  NetProtocolVersion* = 2'u8
+  NetProtocolVersion* = 3'u8
   ## World units per quantisation step (1/8 unit).
   NetPosScale* = 8.0'f32
 
@@ -509,12 +509,14 @@ const
   ## for an unregistered config, and the host drops those).
   FxDustPuff* = 1'u8
   FxGemSparkle* = 2'u8
+  FxExplosion* = 3'u8
 
 proc fxCode*(configName: string): uint8 =
   ## Particle config -> wire code (0 when unknown).
   case configName
   of "DustPuff": FxDustPuff
   of "GemSparkle": FxGemSparkle
+  of "Explosion": FxExplosion
   else: 0'u8
 
 proc fxConfig*(code: uint8): string =
@@ -522,6 +524,7 @@ proc fxConfig*(code: uint8): string =
   case code
   of FxDustPuff: "DustPuff"
   of FxGemSparkle: "GemSparkle"
+  of FxExplosion: "Explosion"
   else: ""
 
 proc encodeFx*(code: uint8; x, y: int16; count: uint8): string =

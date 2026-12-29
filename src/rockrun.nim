@@ -46,6 +46,8 @@ type
     taCheckPatrol
     taCheckBlock
     taCheckAmoeba
+    taCheckAmoebaDiamonds
+    taCheckFireflyHurts
     taCheckThud
     taFakeQuota
     taTeleport
@@ -78,8 +80,12 @@ type
     fireflyGemCount: int ## diamonds from the firefly explosion (none)
     gemsBeforeBlast: int ## gem count before the scripted detonations
     blastGemsSeen: int ## gems the detonations actually added
+    blastMeasured: bool ## the blast gem metric is frozen (see taCheckBlastGems)
     butterflyCellHasGem: bool ## the butterfly's own cell became a diamond
     amoebaCells: int ## live amoeba cells when checked
+    amoebaDiamonds: int ## diamonds the butterfly-induced crystallisation made
+    amoebaLeft: int ## live amoeba cells after the colony crystallised
+    fireflyHurtHero: bool ## a hero standing in the firefly blast died
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -134,10 +140,24 @@ const
                cx: 22, cy: 9),
     TestAction(at: 6.7, kind: taExplodeCreature),
     TestAction(at: 7.0, kind: taCheckBlastGems, cx: 31, cy: 15),
+    # The firefly's blast is 5x5 (radius 2), so this brick two cells away
+    # from the firefly at (13,13) is wrecked - a 3x3 blast left it alone.
+    TestAction(at: 7.2, kind: taCheckBlock, cx: 11, cy: 15, config: "cbNone"),
     TestAction(at: 7.2, kind: taCheckBlock, cx: 29, cy: 12, config: "cbNone"),
     TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
     TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
     TestAction(at: 7.5, kind: taCheckAmoeba),
+    # A butterfly exploding next to the slime crystallises the whole
+    # colony into diamonds (classic Boulder Dash rule).
+    TestAction(at: 7.6, kind: taSpawnCreature, config: "Butterfly",
+               cx: 10, cy: 16),
+    TestAction(at: 7.6, kind: taExplodeCreature),
+    TestAction(at: 7.9, kind: taCheckAmoebaDiamonds),
+    # A firefly blast is lethal: drop one on the hero and detonate it.
+    TestAction(at: 7.95, kind: taSpawnCreature, config: "Firefly",
+               cx: -1, cy: -1),
+    TestAction(at: 7.95, kind: taExplodeCreature),
+    TestAction(at: 8.05, kind: taCheckFireflyHurts),
     TestAction(at: 8.0, kind: taScreenshot),
     TestAction(at: 8.0, kind: taFakeQuota),
     TestAction(at: 8.0, kind: taTeleport, cx: 35, cy: 19),
@@ -213,6 +233,9 @@ proc runFinalChecks() =
     "the amoeba did not survive in cave 1")
   testCheck(test.fireflyGemCount == 0,
     fmt"firefly explosion spawned {test.fireflyGemCount} gems (expected none)")
+  testCheck(test.amoebaDiamonds >= 3,
+    fmt"butterfly blast turned only {test.amoebaDiamonds} amoeba cells " &
+    "into diamonds")
   testCheck(test.completed,
     "player could not complete the cave through the exit")
   var creaturesMoved = false
@@ -641,8 +664,16 @@ proc runTestScript(deltaTime: float32) =
           echo "SPAWNED test gem at ", position.fX, ",", position.fY,
                " player at ", playerPosition.fX, ",", playerPosition.fY
     of taSpawnCreature:
+      # cx < 0 means "on the current player cell" (used to test a blast
+      # that catches the hero, which a fixed cell cannot guarantee).
+      var cx = action.cx
+      var cy = action.cy
+      if cx < 0 and world.players.len > 0 and world.players[0].obj != nil:
+        let (px, py) = world.cellOf(world.players[0].obj.getWorldPosition())
+        cx = px
+        cy = py
       test.spawnedCreature = creatures.spawnCreature(
-        action.config, action.cx, action.cy,
+        action.config, cx, cy,
         (if action.config == "Firefly": ckFirefly else: ckButterfly))
       testCheck(test.spawnedCreature != nil, "could not spawn " & action.config)
     of taCheckPatrol:
@@ -676,7 +707,9 @@ proc runTestScript(deltaTime: float32) =
       let queued = world.pendingSpawnCount() - before
       if firefly:
         test.fireflyGemCount = queued
-      else:
+      elif not test.blastMeasured:
+        # The amoeba-crystallisation butterfly later in the scenario must
+        # not overwrite the metric the blast check already measured.
         test.explodedGemCount = queued
       testCheck(creatures.creatures.len == trackedBefore - 1,
         "creature record still tracked after explosion")
@@ -699,6 +732,46 @@ proc runTestScript(deltaTime: float32) =
       testCheck(cells > 0, "no amoeba cells left in the cave")
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
+    of taCheckAmoebaDiamonds:
+      ## A butterfly exploding next to the slime crystallises the amoeba
+      ## cells the blast caught - they become diamonds, not empty space
+      ## (the original: an explosion turns every non-steel cell of the 3x3
+      ## into diamonds when a butterfly is what exploded). The rest of the
+      ## colony keeps growing.
+      var left = 0
+      var diamonds = 0
+      for y in 0 ..< world.worldH:
+        for x in 0 ..< world.worldW:
+          if world.blockKindAt(x, y) == cbAmoeba:
+            inc left
+      for gem in world.gems:
+        if not world.isDestroyed(gem):
+          let (gx, gy) = world.cellOf(gem.getWorldPosition())
+          if gx >= 9 and gx <= 11 and gy >= 15 and gy <= 17:
+            inc diamonds
+      test.amoebaLeft = left
+      test.amoebaDiamonds = diamonds
+      testCheck(diamonds >= 3,
+        fmt"butterfly blast on amoeba produced only {diamonds} diamonds " &
+        "(expected 3+ in the blast)")
+    of taCheckFireflyHurts:
+      ## The firefly blast must kill a hero standing in it (lives drop).
+      ## The hero is invulnerable right after a respawn, so force the
+      ## timers clear first.
+      var hit = false
+      for hero in world.players:
+        if hero.obj != nil and hero.lives < gs.livesStart:
+          hit = true
+      test.fireflyHurtHero = hit
+      testCheck(hit, "a firefly blast did not hurt the hero standing in it")
+      # Put the hero back so the rest of the scenario (exit teleport) can
+      # run: the blast killed it and started a respawn delay.
+      if hit and world.players.len > 0:
+        var hero = addr world.players[0]
+        hero.lives = gs.livesStart
+        hero.respawnTimer = 0.0
+        hero.invulnTimer = 0.0
+        discard hero.obj.enable(true)
     of taCheckThud:
       # Both the rock-on-rock landing and the single boulder dropping to
       # the cave floor must have thudded. The threshold used to be 330,
@@ -712,6 +785,7 @@ proc runTestScript(deltaTime: float32) =
       ## The diamonds are one frame old now (queued spawns flushed at
       ## end of the detonation frame): they must really exist.
       test.blastGemsSeen = world.gems.len - test.gemsBeforeBlast
+      test.blastMeasured = true
       for gem in world.gems:
         if not world.isDestroyed(gem):
           # The gems have had a frame to settle, so match by cell rather
@@ -1182,6 +1256,18 @@ proc checkNetProtocol(): bool =
   check(not decodeTerrainDiff("\x09\x01", changesIn),
         "truncated terrain diff rejected")
 
+  # Particle bursts: every registered FX config must have a wire code and
+  # back (a new config without a code is silently dropped on the client).
+  for config in ["DustPuff", "GemSparkle", "Explosion"]:
+    var code: uint8
+    var fxX, fxY: int16
+    var fxCount: uint8
+    check(decodeFx(encodeFx(fxCode(config), quantise(4.0), quantise(-8.0),
+                            6'u8), code, fxX, fxY, fxCount) and
+          code != 0'u8 and fxConfig(code) == config and
+          fxCount == 6'u8,
+          "fx roundtrip for " & config)
+
   # Input
   var seqNo: uint32
   var dx, dy: float32
@@ -1281,13 +1367,14 @@ proc runConfigChecks(): bool =
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
                   "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
-                  "Exit", "DustPuff", "GemSparkle", "AudioSource",
+                  "Exit", "DustPuff", "GemSparkle", "Explosion",
+                  "AudioSource",
                   "MenuSystem", "CreditsSystem"]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
       echo "Startup check failed: could not create object ", section
       return false
-    if section notin ["DustPuff", "GemSparkle", "AudioSource",
+    if section notin ["DustPuff", "GemSparkle", "Explosion", "AudioSource",
                       "MenuSystem", "CreditsSystem"] and
         testObject.getWorkingGraphic() == nil:
       echo "Startup check failed: object ", section, " lacks a graphic"
