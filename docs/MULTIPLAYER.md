@@ -151,6 +151,12 @@ Design (see `src/net.nim`, `src/netproto.nim`):
   zero-dt clock modifier was a no-op in ORX and let boulders keep
   falling. Contacts are also skipped while paused.
 
+One subtlety the network mode exposed: contacts are drained a frame after
+the physics step, so any decision that inspects velocities (the hero
+crush rule, landing thud speeds) must use the pre-step speed snapshot
+(`contacts.snapshotSpeeds`), not the live body speed - the solver has
+already zeroed it by then, which made crushed heroes invincible.
+
 Testing: `nimble test_net` (`tools/test_net.sh`) runs a host and a client
 over loopback, checks the handshake, that the joining hero appears and
 that the client's input moves its hero; `--startup-test` additionally

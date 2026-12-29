@@ -110,6 +110,12 @@ proc snapshotSpeeds*() =
     if not world.isDestroyed(gem):
       let speed = gem.getSpeed()
       speedBeforeStep[cast[pointer](gem)] = (speed.fX, speed.fY)
+  # Heroes too: the crush rule compares the boulder's speed against the
+  # hero's, and that hero speed has to be the pre-step one as well.
+  for hero in world.players:
+    if hero.obj != nil and not world.isDestroyed(hero.obj):
+      let speed = hero.obj.getSpeed()
+      speedBeforeStep[cast[pointer](hero.obj)] = (speed.fX, speed.fY)
 
 proc killHero(heroObj: ptr orxOBJECT; reason: string) =
   ## Applies a death to the hero touching `heroObj` and plays the death
@@ -126,7 +132,7 @@ proc killHero(heroObj: ptr orxOBJECT; reason: string) =
 
 proc boulderApproach(boulder, other: ptr orxOBJECT;
                      normal: orxVECTOR):
-    tuple[toward, closing, ny: float32] =
+    tuple[toward, closing, ny, boulderVy: float32] =
   ## The boulder's motion relative to `other` along the contact normal
   ## (re-oriented from the other body toward the boulder): `toward` is
   ## the boulder's own velocity component toward the body (negative =
@@ -140,12 +146,19 @@ proc boulderApproach(boulder, other: ptr orxOBJECT;
       n.fY * (boulderPos.fY - otherPos.fY) < 0.0:
     n.fX = -n.fX
     n.fY = -n.fY
-  let bspeed = boulder.getSpeed()
-  let ospeed = other.getSpeed()
-  result.toward = bspeed.fX * n.fX + bspeed.fY * n.fY
-  result.closing = (ospeed.fX - bspeed.fX) * n.fX +
-                   (ospeed.fY - bspeed.fY) * n.fY
+  # Speeds from BEFORE the physics step that produced this contact: the
+  # contact is drained a frame later, and by then Box2D's solver has
+  # already zeroed a landing body's velocity. Reading the live speed made
+  # every real landing look like a gentle settle, so the crush never
+  # fired ("invincible hero") - and it made the outcome depend on how the
+  # frames happened to line up, which is why it showed up in netplay.
+  let bspeed = sampledSpeed(boulder)
+  let ospeed = sampledSpeed(other)
+  result.toward = bspeed.x * n.fX + bspeed.y * n.fY
+  result.closing = (ospeed.x - bspeed.x) * n.fX +
+                   (ospeed.y - bspeed.y) * n.fY
   result.ny = n.fY
+  result.boulderVy = bspeed.y
 
 proc heroCrush(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
   ## Crush decision for heroes. Only a boulder coming DOWN onto the hero
@@ -163,10 +176,10 @@ proc heroCrush(boulder, hero: ptr orxOBJECT; normal: orxVECTOR): bool =
   let motion = boulderApproach(boulder, hero, normal)
   if motion.toward >= 0.0 or motion.closing <= 0.0:
     return false
-  let bspeed = boulder.getSpeed()
   # +y points down: boulder above the hero (ny < -0.5) and falling
-  # (speed.fY > 0), or the hero pushing up into a descending boulder.
-  let fromAbove = motion.ny < -0.5'f32 and bspeed.fY >= -1.0'f32
+  # (pre-step speed.fY > 0), or the hero pushing up into a descending
+  # boulder.
+  let fromAbove = motion.ny < -0.5'f32 and motion.boulderVy >= -1.0'f32
   if not fromAbove:
     return false
   let mass = boulder.getMass()

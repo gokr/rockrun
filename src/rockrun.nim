@@ -893,6 +893,9 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     net.clientFlush()
     return
 
+  if net.netCrushTick != 0 and net.session.tick >= net.netCrushTick:
+    net.hostCrushProbe()
+
   if net.isHost() and net.netSpinTest and world.boulders.len > 0:
     # Test hook: spin one boulder so rotation replication is observable.
     let b = world.boulders[0]

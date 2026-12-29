@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Heroes were effectively invincible: the crush rule read stale speeds.**
+  Boulder/hero contacts are queued during the physics step and drained a
+  frame later, by which time Box2D's solver has already zeroed the landing
+  boulder's velocity. `boulderApproach` read the live speed, so a real
+  landing looked like a gentle settle (`closing` ~ 0) and the crush never
+  fired. It now uses the existing pre-step speed snapshot (the same one
+  landing sounds use), and hero speeds are snapshotted too. This was
+  latent before netplay; networking changed the frame phasing enough to
+  expose it.
 - **One fine grain vanished per refined sand cell on network clients.**
   The `TerrainGrainBit` marker was 0x100, which collides with grain slot 8
   (`1 shl 8`), so an intact cell encoded as 0xFFFF and the client decoded

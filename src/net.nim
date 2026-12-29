@@ -257,6 +257,43 @@ proc dumpGrid(who: string) =
        " liveGrains=", gtext.splitLines()[0]
 
 
+let netCrushTick* = (block:
+  let v = getEnv("ROCKRUN_NET_CRUSH")
+  if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
+  ## Test hook: at this host tick drop a boulder onto a player slot so the
+  ## crush rule can be exercised in a networked run (tools/test_net.sh).
+  ## ROCKRUN_NET_CRUSH_SLOT selects the victim (default 1 = the client).
+
+proc crushSlot(): int =
+  let v = getEnv("ROCKRUN_NET_CRUSH_SLOT", "1")
+  try: parseInt(v) except ValueError: 1
+
+proc hostCrushProbe*() =
+  ## Drops boulders[0] straight onto the chosen hero and logs what happens.
+  ## The victim is pinned (input forced to zero) so an auto-walking test
+  ## hero cannot run out from under the dropped boulder. Run it without
+  ## ROCKRUN_NET_WALK: a hero that has walked into a tunnel has brick or
+  ## dirt above it and the boulder never reaches it.
+  let slot = crushSlot()
+  if slot >= world.players.len or world.players[slot].obj == nil:
+    return
+  if world.boulders.len == 0:
+    return
+  let hero = world.players[slot]
+  let hp = hero.obj.getWorldPosition()
+  let boulder = world.boulders[0]
+  discard boulder.setWorldPosition(newVector(hp.fX, hp.fY - 20.0'f32,
+                                             world.BoulderZ))
+  discard boulder.setSpeed(newVector(0.0'f32, 420.0'f32, 0.0'f32))
+  # Pin the victim: with the test's auto-walk on, a walking hero can run
+  # out from under the dropped boulder before it lands.
+  movement.movementOverride[slot] = options.some((0.0'f32, 0.0'f32))
+  echo "NETDIAG crush: dropped boulder on slot ", slot, " phase=", gs.phase,
+       " lives=", hero.lives, " invuln=", hero.invulnTimer,
+       " respawn=", hero.respawnTimer, " down=", hero.down,
+       " heroPos=", hp.fX, ",", hp.fY,
+       " boulderKind=", objectKind(boulder), " mass=", boulder.getMass()
+
 let netSpinTest* = getEnv("ROCKRUN_NET_SPIN") != ""
   ## ROCKRUN_NET_SPIN=1 rotates a boulder on the host every tick so the
   ## rotation-replication path can be verified without a rolling cave.
@@ -534,6 +571,17 @@ var clientDiagPending = false
   ## Set by applyState; the diagnostic is printed at end of frame, after
   ## the tick's terrain diffs were applied, so the numbers describe the
   ## same world state the host printed.
+
+proc heroLives(): string =
+  ## Host: "slot:lives" per hero, to see deaths in the diagnostics.
+  result = ""
+  for hero in world.players:
+    if hero.obj == nil:
+      result.add(" " & $hero.index & ":nil")
+    else:
+      result.add(" " & $hero.index & ":" & $hero.lives & ":" &
+                 (if hero.down: "down" else: "up") & ":" &
+                 (if hero.invulnTimer > 0.0: "inv" else: "ok"))
 
 proc heroPositions(s: NetState): string =
   result = ""
@@ -851,6 +899,7 @@ proc broadcastState*(s: NetState) =
          " grains=", world.totalGrainCount(),
          " thash=", world.terrainHash(),
          " maxAngle=", world.maxBoulderAngle(),
+         " heroLives=", heroLives(),
          " fxSent=", session.fxSent
   for _, peer in session.peers:
     sendState(peer, data)

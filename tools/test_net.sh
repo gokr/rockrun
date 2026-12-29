@@ -141,6 +141,32 @@ else
   fail=1
 fi
 
+# Crush: a boulder dropped onto the client's hero must kill it. The crush
+# rule reads speeds from before the physics step; when it read the live
+# speeds (already zeroed by the solver) the hero was quietly invincible.
+# Run without ROCKRUN_NET_WALK - a walked hero sits under a brick ceiling
+# and the boulder lands on that instead.
+CRUSH_PORT=$((PORT + 1))
+CRUSHHOST=$(mktemp)
+CRUSHCLIENT=$(mktemp)
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CRUSH=240 ROCKRUN_NET_CRUSH_SLOT=1 \
+  ./rockrun -c test.ini --host "$CRUSH_PORT" > "$CRUSHHOST" 2>&1 &
+CRUSH_PID=$!
+sleep 4
+ROCKRUN_NET_DIAG=1 timeout 12 \
+  ./rockrun -c test.ini --connect "127.0.0.1:$CRUSH_PORT" > "$CRUSHCLIENT" 2>&1
+kill "$CRUSH_PID" 2>/dev/null
+died=$(grep -a "heroLives" "$CRUSHHOST" |
+  sed -n 's/.*heroLives=.*1:\([0-9]*\):.*/\1/p' | tail -1)
+if [ -n "$died" ] && [ "$died" -lt 3 ]; then
+  echo "  [OK] boulder crush killed the client's hero (lives 3 -> $died)"
+else
+  echo "  [FAIL] the client's hero was not crushed (lives=$died)"
+  tail -5 "$CRUSHHOST"
+  fail=1
+fi
+rm -f "$CRUSHHOST" "$CRUSHCLIENT"
+
 if [ "$fail" -ne 0 ]; then
   echo
   echo "--- host log tail"
