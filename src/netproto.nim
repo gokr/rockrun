@@ -1,0 +1,440 @@
+## Rockrun network wire protocol: message encode/decode only.
+##
+## No ORX and no ENet here - this module is pure Nim so it can be unit
+## tested on its own. Positions travel as int16 fixed point (1/8 world
+## unit), which covers a cave of +-4096 units (the biggest cave is
+## 56x30 cells = +-896) with sub-pixel precision.
+##
+## Messages are a single leading byte tag followed by little-endian
+## fields. Channel use (see net.nim): reliable channel 0 for control
+## (hello/welcome/level/terrain/events), unreliable channel 1 for the
+## per-tick input and state streams.
+
+import std/math
+
+const
+  NetProtocolVersion* = 1'u8
+  ## World units per quantisation step (1/8 unit).
+  NetPosScale* = 8.0'f32
+
+type
+  NetMsgKind* = enum
+    nmNone = 0
+    nmHello = 1 ## client -> host (reliable): protocol version
+    nmInput = 2 ## client -> host (unreliable): one tick of player input
+    nmWelcome = 3 ## host -> client (reliable): assigned slot + cave data
+    nmLevelStart = 4 ## host -> client (reliable): run starts (level index)
+    nmTerrain = 5 ## host -> client (reliable): full cell grid
+    nmEvent = 6 ## host -> client (reliable): transient UI message
+    nmState = 7 ## host -> client (unreliable): world snapshot
+    nmBye = 8 ## either way (reliable): leaving
+
+  NetHero* = object
+    index*: uint8 ## player slot 0..3
+    character*: uint8 ## miner 0..3
+    anim*: uint8 ## 0 idle, 1 run, 2 dig
+    flags*: uint8 ## bit0 down, bit1 invulnerable, bit2 respawning
+    lives*: uint8
+    x*, y*: int16 ## quantised position
+    respawnTimer*, invulnTimer*: float32
+    vx*, vy*: float32
+
+  NetBoulder* = object
+    id*: uint32
+    kind*: uint8 ## 0 small, 1 classic, 2 big, 3 huge
+    x*, y*: int16
+    vx*, vy*: float32
+
+  NetGem* = object
+    id*: uint32
+    x*, y*: int16
+
+  NetCreature* = object
+    id*: uint32
+    kind*: uint8 ## 0 firefly, 1 butterfly
+    x*, y*: int16
+
+  NetState* = object
+    tick*: uint32
+    timeLeft*: float32
+    score*: uint32
+    collected*: uint16
+    needed*: uint16
+    levelIndex*: uint8
+    phase*: uint8
+    flags*: uint8 ## bit0 exitOpen, bit1 levelCompleted, bit2 timeExpired
+    heroes*: seq[NetHero]
+    boulders*: seq[NetBoulder]
+    gems*: seq[NetGem]
+    creatures*: seq[NetCreature]
+    exitPresent*: bool
+    exitX*, exitY*: int16
+
+const
+  NetStateFlagExitOpen* = 0x01'u8
+  NetStateFlagLevelCompleted* = 0x02'u8
+  NetStateFlagTimeExpired* = 0x04'u8
+
+  NetHeroFlagDown* = 0x01'u8
+  NetHeroFlagInvuln* = 0x02'u8
+  NetHeroFlagRespawning* = 0x04'u8
+
+# ---------------------------------------------------------------------------
+# Quantisation
+# ---------------------------------------------------------------------------
+
+proc quantise*(value: float32): int16 {.inline.} =
+  ## World unit -> capped int16 fixed point.
+  clamp(round(value * NetPosScale), low(int16).float32,
+        high(int16).float32).int16
+
+proc dequantise*(value: int16): float32 {.inline.} =
+  ## Fixed point -> world unit.
+  value.float32 / NetPosScale
+
+# ---------------------------------------------------------------------------
+# Byte buffer writer / reader (little endian)
+# ---------------------------------------------------------------------------
+
+type
+  NetWriter* = object
+    data*: string
+
+proc putU8*(w: var NetWriter; value: uint8) =
+  w.data.add(char(value))
+
+proc putI8*(w: var NetWriter; value: int8) =
+  w.data.add(char(cast[uint8](value)))
+
+proc putU16*(w: var NetWriter; value: uint16) =
+  w.data.add(char(value and 0xFF))
+  w.data.add(char((value shr 8) and 0xFF))
+
+proc putI16*(w: var NetWriter; value: int16) =
+  w.putU16(cast[uint16](value))
+
+proc putU32*(w: var NetWriter; value: uint32) =
+  for shift in [0, 8, 16, 24]:
+    w.data.add(char((value shr shift) and 0xFF))
+
+proc putF32*(w: var NetWriter; value: float32) =
+  w.putU32(cast[uint32](value))
+
+proc putStr*(w: var NetWriter; value: string) =
+  w.putU16(uint16(value.len))
+  w.data.add(value)
+
+type
+  NetReader* = object
+    data*: string
+    pos*: int
+
+proc atEnd*(r: NetReader): bool {.inline.} =
+  r.pos >= r.data.len
+
+proc remaining*(r: NetReader): int {.inline.} =
+  max(0, r.data.len - r.pos)
+
+proc getU8*(r: var NetReader; ok: var bool): uint8 =
+  if r.pos + 1 > r.data.len:
+    ok = false
+    return 0
+  result = uint8(r.data[r.pos])
+  inc r.pos
+
+proc getI8*(r: var NetReader; ok: var bool): int8 =
+  cast[int8](r.getU8(ok))
+
+proc getU16*(r: var NetReader; ok: var bool): uint16 =
+  if r.pos + 2 > r.data.len:
+    ok = false
+    return 0
+  result = uint16(r.data[r.pos]) or (uint16(r.data[r.pos + 1]) shl 8)
+  r.pos += 2
+
+proc getI16*(r: var NetReader; ok: var bool): int16 =
+  cast[int16](r.getU16(ok))
+
+proc getU32*(r: var NetReader; ok: var bool): uint32 =
+  if r.pos + 4 > r.data.len:
+    ok = false
+    return 0
+  result = 0
+  for i in 0 .. 3:
+    result = result or (uint32(r.data[r.pos + i]) shl (8 * i))
+  r.pos += 4
+
+proc getF32*(r: var NetReader; ok: var bool): float32 =
+  cast[float32](r.getU32(ok))
+
+proc getStr*(r: var NetReader; ok: var bool): string =
+  let length = r.getU16(ok).int
+  if not ok or r.pos + length > r.data.len:
+    ok = false
+    return ""
+  result = r.data[r.pos ..< r.pos + length]
+  r.pos += length
+
+# ---------------------------------------------------------------------------
+# Message headers
+# ---------------------------------------------------------------------------
+
+proc msgKind*(data: string): NetMsgKind =
+  ## Tag byte of a raw message (nmNone when empty/unknown).
+  if data.len == 0:
+    return nmNone
+  let raw = uint8(data[0])
+  if raw > ord(high(NetMsgKind)):
+    return nmNone
+  NetMsgKind(raw)
+
+proc newMessage(kind: NetMsgKind): NetWriter =
+  result.data = ""
+  result.putU8(uint8(ord(kind)))
+
+# ---------------------------------------------------------------------------
+# Hello / Bye
+# ---------------------------------------------------------------------------
+
+proc encodeHello*(): string =
+  var w = newMessage(nmHello)
+  w.putU8(NetProtocolVersion)
+  result = w.data
+
+proc decodeHello*(data: string): bool =
+  ## True when the message is a compatible Hello.
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  let version = r.getU8(ok)
+  ok and version == NetProtocolVersion
+
+proc encodeBye*(): string =
+  newMessage(nmBye).data
+
+# ---------------------------------------------------------------------------
+# Input (client -> host, unreliable)
+# ---------------------------------------------------------------------------
+
+proc encodeInput*(seqNo: uint32; dx, dy: float32): string =
+  var w = newMessage(nmInput)
+  w.putU32(seqNo)
+  w.putF32(dx)
+  w.putF32(dy)
+  result = w.data
+
+proc decodeInput*(data: string; seqNo: var uint32;
+                  dx, dy: var float32): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  seqNo = r.getU32(ok)
+  dx = r.getF32(ok)
+  dy = r.getF32(ok)
+  result = ok
+
+# ---------------------------------------------------------------------------
+# Welcome / LevelStart (host -> client, reliable)
+# ---------------------------------------------------------------------------
+
+type
+  NetWelcome* = object
+    slot*: uint8 ## player slot assigned to this client
+    playerCount*: uint8
+    levelIndex*: uint8
+    levelCount*: uint8
+    lives*: uint8
+    diamondScore*: uint16
+    timeBonusPerSecond*: uint16
+
+proc encodeWelcome*(w: NetWelcome): string =
+  var w2 = newMessage(nmWelcome)
+  w2.putU8(NetProtocolVersion)
+  w2.putU8(w.slot)
+  w2.putU8(w.playerCount)
+  w2.putU8(w.levelIndex)
+  w2.putU8(w.levelCount)
+  w2.putU8(w.lives)
+  w2.putU16(w.diamondScore)
+  w2.putU16(w.timeBonusPerSecond)
+  result = w2.data
+
+proc decodeWelcome*(data: string; w: var NetWelcome): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  let version = r.getU8(ok)
+  w.slot = r.getU8(ok)
+  w.playerCount = r.getU8(ok)
+  w.levelIndex = r.getU8(ok)
+  w.levelCount = r.getU8(ok)
+  w.lives = r.getU8(ok)
+  w.diamondScore = r.getU16(ok)
+  w.timeBonusPerSecond = r.getU16(ok)
+  result = ok and version == NetProtocolVersion
+
+proc encodeLevelStart*(levelIndex: uint8; playerCount: uint8): string =
+  var w = newMessage(nmLevelStart)
+  w.putU8(levelIndex)
+  w.putU8(playerCount)
+  result = w.data
+
+proc decodeLevelStart*(data: string; levelIndex: var uint8;
+                       playerCount: var uint8): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  levelIndex = r.getU8(ok)
+  playerCount = r.getU8(ok)
+  ok
+
+# ---------------------------------------------------------------------------
+# Terrain grid (host -> client, reliable, only when it changes)
+# ---------------------------------------------------------------------------
+
+proc encodeTerrain*(grid: string; width, height: int): string =
+  var w = newMessage(nmTerrain)
+  w.putU16(uint16(width))
+  w.putU16(uint16(height))
+  w.data.add(grid)
+  result = w.data
+
+proc decodeTerrain*(data: string; grid: var string;
+                    width, height: var int): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  width = r.getU16(ok).int
+  height = r.getU16(ok).int
+  if not ok or width <= 0 or height <= 0 or r.remaining < width * height:
+    return false
+  grid = data[r.pos ..< r.pos + width * height]
+  result = true
+
+# ---------------------------------------------------------------------------
+# Events (host -> client, reliable): transient UI lines
+# ---------------------------------------------------------------------------
+
+proc encodeEvent*(text: string; duration: float32): string =
+  var w = newMessage(nmEvent)
+  w.putF32(duration)
+  w.putStr(text)
+  result = w.data
+
+proc decodeEvent*(data: string; text: var string; duration: var float32): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  duration = r.getF32(ok)
+  text = r.getStr(ok)
+  result = ok
+
+# ---------------------------------------------------------------------------
+# State snapshot (host -> client, unreliable)
+# ---------------------------------------------------------------------------
+
+proc encodeState*(s: NetState): string =
+  var w = newMessage(nmState)
+  w.putU32(s.tick)
+  w.putF32(s.timeLeft)
+  w.putU32(s.score)
+  w.putU16(s.collected)
+  w.putU16(s.needed)
+  w.putU8(s.levelIndex)
+  w.putU8(uint8(s.phase))
+  w.putU8(s.flags)
+  w.putU8(uint8(s.heroes.len))
+  for hero in s.heroes:
+    w.putU8(hero.index)
+    w.putU8(hero.character)
+    w.putU8(hero.anim)
+    w.putU8(hero.flags)
+    w.putU8(hero.lives)
+    w.putI16(hero.x)
+    w.putI16(hero.y)
+    w.putF32(hero.vx)
+    w.putF32(hero.vy)
+    w.putF32(hero.respawnTimer)
+    w.putF32(hero.invulnTimer)
+  w.putU8(uint8(s.boulders.len))
+  for boulder in s.boulders:
+    w.putU32(boulder.id)
+    w.putU8(boulder.kind)
+    w.putI16(boulder.x)
+    w.putI16(boulder.y)
+    w.putF32(boulder.vx)
+    w.putF32(boulder.vy)
+  w.putU8(uint8(s.gems.len))
+  for gem in s.gems:
+    w.putU32(gem.id)
+    w.putI16(gem.x)
+    w.putI16(gem.y)
+  w.putU8(uint8(s.creatures.len))
+  for creature in s.creatures:
+    w.putU32(creature.id)
+    w.putU8(creature.kind)
+    w.putI16(creature.x)
+    w.putI16(creature.y)
+  w.putU8(if s.exitPresent: 1'u8 else: 0'u8)
+  w.putI16(s.exitX)
+  w.putI16(s.exitY)
+  result = w.data
+
+proc decodeState*(data: string; s: var NetState): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  s = NetState()
+  s.tick = r.getU32(ok)
+  s.timeLeft = r.getF32(ok)
+  s.score = r.getU32(ok)
+  s.collected = r.getU16(ok)
+  s.needed = r.getU16(ok)
+  s.levelIndex = r.getU8(ok)
+  s.phase = r.getU8(ok)
+  s.flags = r.getU8(ok)
+  let heroCount = r.getU8(ok).int
+  for _ in 0 ..< heroCount:
+    var hero: NetHero
+    hero.index = r.getU8(ok)
+    hero.character = r.getU8(ok)
+    hero.anim = r.getU8(ok)
+    hero.flags = r.getU8(ok)
+    hero.lives = r.getU8(ok)
+    hero.x = r.getI16(ok)
+    hero.y = r.getI16(ok)
+    hero.vx = r.getF32(ok)
+    hero.vy = r.getF32(ok)
+    hero.respawnTimer = r.getF32(ok)
+    hero.invulnTimer = r.getF32(ok)
+    s.heroes.add(hero)
+  let boulderCount = r.getU8(ok).int
+  for _ in 0 ..< boulderCount:
+    var boulder: NetBoulder
+    boulder.id = r.getU32(ok)
+    boulder.kind = r.getU8(ok)
+    boulder.x = r.getI16(ok)
+    boulder.y = r.getI16(ok)
+    boulder.vx = r.getF32(ok)
+    boulder.vy = r.getF32(ok)
+    s.boulders.add(boulder)
+  let gemCount = r.getU8(ok).int
+  for _ in 0 ..< gemCount:
+    var gem: NetGem
+    gem.id = r.getU32(ok)
+    gem.x = r.getI16(ok)
+    gem.y = r.getI16(ok)
+    s.gems.add(gem)
+  let creatureCount = r.getU8(ok).int
+  for _ in 0 ..< creatureCount:
+    var creature: NetCreature
+    creature.id = r.getU32(ok)
+    creature.kind = r.getU8(ok)
+    creature.x = r.getI16(ok)
+    creature.y = r.getI16(ok)
+    s.creatures.add(creature)
+  s.exitPresent = r.getU8(ok) != 0
+  s.exitX = r.getI16(ok)
+  s.exitY = r.getI16(ok)
+  result = ok
+
+# ---------------------------------------------------------------------------
+# Bounded receive helper
+# ---------------------------------------------------------------------------
+
+proc withinLimit*(data: string; limit: int): bool =
+  ## Rejects oversized/empty datagrams before decoding.
+  data.len > 0 and data.len <= limit

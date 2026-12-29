@@ -751,6 +751,60 @@ proc applyCharacter*(index: int): bool =
   hero.digAnimTimer = 0.0
   result = true
 
+proc ensurePlayerSlot(index: int) =
+  ## Keeps `players` slot-indexed: a network player can join slot 3 while
+  ## only slot 0 exists, and every `players[i]` lookup in the game code
+  ## assumes index == position. Missing slots hold an empty placeholder
+  ## (obj == nil, down == true) that all loops already skip.
+  while players.len <= index:
+    players.add(Player(index: players.len, obj: nil, inputSet: "",
+                       character: players.len, spawnX: -1, spawnY: -1,
+                       lives: 0, down: true))
+
+proc hasPlayerSlot*(index: int): bool =
+  ## True when a live hero object exists in `index`.
+  index >= 0 and index < players.len and players[index].obj != nil and
+    not players[index].down
+
+proc spawnPlayerAt*(index: int; character: int;
+                     lives: int; down = false): bool =
+  ## Instantiates one hero object for player slot `index` at the spawn
+  ## point of the same index. Used both for the local run start and for a
+  ## hero joining later over the network.
+  if index < 0 or index >= 4:
+    return false
+  if index >= playerSpawns.len:
+    echo "Level has ", playerSpawns.len, " spawns for slot ", index + 1
+    return false
+  ensurePlayerSlot(index)
+  if players[index].obj != nil:
+    return true ## already spawned
+  let spawnPoint = playerSpawns[index]
+  let hero = objectCreateFromConfig(characterConfig(character))
+  if hero == nil:
+    echo "Could not create the player"
+    return false
+  let position = cellWorld(spawnPoint.x, spawnPoint.y)
+  if hero.setPosition(
+      newVector(position.fX, position.fY, PlayerZ)).isFailure:
+    return false
+  players[index] = Player(
+    obj: hero,
+    index: index,
+    inputSet: (if index == 0: "P1" else: "P" & $(index + 1)),
+    character: character,
+    spawnX: spawnPoint.x,
+    spawnY: spawnPoint.y,
+    lives: lives,
+    down: down)
+  result = true
+
+proc appendPlayer*(index: int; character: int; lives: int;
+                   down = false): bool =
+  ## Adds a player slot that joins after the level was built (network
+  ## join). The slot keeps its index so `playerOf`/`gs.runLives` line up.
+  result = spawnPlayerAt(index, character, lives, down)
+
 proc spawnPlayers*(): bool =
   ## Instantiates one hero object per joined player (`gs.playerCount`)
   ## using the first spawn points of the level.
@@ -759,25 +813,9 @@ proc spawnPlayers*(): bool =
          gs.playerCount, " players"
     return false
   for index in 0 ..< gs.playerCount:
-    let spawnPoint = playerSpawns[index]
-    let character = clamp(gs.character[index], 0, 3)
-    let hero = objectCreateFromConfig(characterConfig(character))
-    if hero == nil:
-      echo "Could not create the player"
+    if not spawnPlayerAt(index, clamp(gs.character[index], 0, 3),
+                         gs.runLives[index], gs.runDown[index]):
       return false
-    let position = cellWorld(spawnPoint.x, spawnPoint.y)
-    if hero.setPosition(
-        newVector(position.fX, position.fY, PlayerZ)).isFailure:
-      return false
-    players.add(Player(
-      obj: hero,
-      index: index,
-      inputSet: (if index == 0: "P1" else: "P" & $(index + 1)),
-      character: character,
-      spawnX: spawnPoint.x,
-      spawnY: spawnPoint.y,
-      lives: gs.runLives[index],
-      down: gs.runDown[index]))
   result = true
 
 proc spawnPendingAmoeba*(): bool =
@@ -991,3 +1029,88 @@ proc validateLevels*(): bool =
                  " is walled off from the spawn in level ", i + 1
             return false
   result = true
+
+# ---------------------------------------------------------------------------
+# Network-side helpers (net.nim): terrain snapshot, position access, cell
+# ownership. Everything here works on the same model as local play.
+# ---------------------------------------------------------------------------
+
+proc terrainGrid*(): string =
+  ## Compact cell classification for the network: one byte per cell,
+  ## 0 empty, 1 sand (block or refined grains), 2 brick, 3 steel,
+  ## 4 amoeba. The cave border is always steel.
+  result = newString(worldW * worldH)
+  for y in 0 ..< worldH:
+    for x in 0 ..< worldW:
+      let index = cellIndex(x, y)
+      let code =
+        if blocks[index].kind == cbBrick: 2'u8
+        elif blocks[index].kind == cbSteel: 3'u8
+        elif blocks[index].kind == cbAmoeba: 4'u8
+        elif blocks[index].kind == cbSand or sandCells[index].big != nil or
+             grainCounts[index] > 0: 1'u8
+        else: 0'u8
+      result[index] = char(code)
+
+proc terrainMatches*(grid: string): bool =
+  ## True when `grid` still describes the current cave (used to avoid
+  ## resending the terrain every tick).
+  if grid.len != worldW * worldH:
+    return false
+  result = terrainGrid() == grid
+
+proc applyTerrainGrid*(grid: string; width, height: int): bool =
+  ## Rebuilds the structural cells from a network terrain grid. Used by a
+  ## client that joined mid-run (or after a host resync): every cell is
+  ## cleared first, then the grid is re-materialised.
+  if width <= 0 or height <= 0 or grid.len != width * height:
+    return false
+  if width != worldW or height != worldH:
+    return false
+  for y in 0 ..< worldH:
+    for x in 0 ..< worldW:
+      let code = uint8(grid[cellIndex(x, y)])
+      if code == 0:
+        clearCell(x, y)
+      elif code == 1 and sandCells[cellIndex(x, y)].big == nil and
+          grainCounts[cellIndex(x, y)] == 0:
+        let sand = objectCreateFromConfig("Sand32")
+        if sand != nil:
+          discard sand.setPosition(cellWorld(x, y))
+          dirts.add(sand)
+          sandCells[cellIndex(x, y)].big = sand
+          sandCells[cellIndex(x, y)].center = cellWorld(x, y)
+      elif code == 2 and blocks[cellIndex(x, y)].kind != cbBrick:
+        clearCell(x, y)
+        let wall = objectCreateFromConfig("Wall")
+        if wall != nil:
+          discard wall.setPosition(cellWorld(x, y))
+          wallObjects.add(wall)
+          blocks[cellIndex(x, y)] = CellBlock(kind: cbBrick, obj: wall)
+      elif code == 3 and blocks[cellIndex(x, y)].kind != cbSteel:
+        clearCell(x, y)
+        let wall = objectCreateFromConfig("Steel")
+        if wall != nil:
+          discard wall.setPosition(cellWorld(x, y))
+          wallObjects.add(wall)
+          blocks[cellIndex(x, y)] = CellBlock(kind: cbSteel, obj: wall)
+      elif code == 4 and blocks[cellIndex(x, y)].kind != cbAmoeba:
+        clearCell(x, y)
+        discard placeAmoebaCell(x, y)
+  result = true
+
+proc netBoulderKind*(gameObject: ptr orxOBJECT): uint8 =
+  ## 0 small, 1 classic, 2 big, 3 huge.
+  case objectKind(gameObject)
+  of "BoulderSmall": 0'u8
+  of "BoulderBig": 2'u8
+  of "BoulderHuge": 3'u8
+  else: 1'u8
+
+proc boulderConfigFor*(kind: uint8): string =
+  ## Inverse of netBoulderKind.
+  case kind
+  of 0'u8: "BoulderSmall"
+  of 2'u8: "BoulderBig"
+  of 3'u8: "BoulderHuge"
+  else: "Boulder"

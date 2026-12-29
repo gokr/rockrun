@@ -29,6 +29,13 @@ switch("stacktrace", "on")
 switch("linetrace", "on")
 switch("path", norxDir / "src")
 
+## enetnim: the hand-written ENet bindings (github.com/gokr/enetnim).
+## A local checkout is preferred so the rockrun tree can be developed
+## against work-in-progress bindings; nimble's package dir is the fallback.
+let enetNimDir = getEnv("ENETNIM_DIR", getHomeDir() / "git/enetnim")
+if dirExists(enetNimDir / "src"):
+  switch("path", enetNimDir / "src")
+
 when not defined(windows):
   switch("passL", "-L" & orxLibraryDir)
   when defined(linux) or defined(macosx):

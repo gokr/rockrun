@@ -28,6 +28,8 @@ import ui
 import menu
 import music
 import screenshots
+import net
+import netproto
 
 const
   StartupTestFrameCount = 5
@@ -268,6 +270,53 @@ proc runFinalChecksMp() =
 let startupTest = "--startup-test" in commandLineParams()
 let startupTestMp = "--startup-test-mp" in commandLineParams()
 let looseSand = "--sand" in commandLineParams()
+
+# Network options (see src/net.nim):
+#   --host [PORT]          listen server; this process also plays slot 1
+#   --connect HOST[:PORT]  join a host as a client
+const DefaultNetPort = 7890
+
+proc parseHostPort(spec: string; defaultPort: uint16):
+    tuple[host: string; port: uint16] =
+  ## Parses "host", "host:port" or ":port".
+  result.host = spec
+  result.port = defaultPort
+  let colon = spec.rfind(':')
+  if colon >= 0:
+    result.host = spec[0 ..< colon]
+    if colon + 1 < spec.len:
+      try:
+        result.port = uint16(parseInt(spec[colon + 1 .. ^1]))
+      except ValueError:
+        discard
+
+proc netHostSpec(): tuple[requested: bool; port: uint16] =
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--host":
+      var port = DefaultNetPort.uint16
+      if i + 1 < params.len and not params[i + 1].startsWith("--"):
+        try:
+          port = uint16(parseInt(params[i + 1]))
+        except ValueError:
+          discard
+      return (true, port)
+    if params[i].startsWith("--host="):
+      var port = DefaultNetPort.uint16
+      try:
+        port = uint16(parseInt(params[i].split('=')[1]))
+      except ValueError:
+        discard
+      return (true, port)
+  (false, DefaultNetPort.uint16)
+
+proc netClientSpec(): tuple[requested: bool; host: string; port: uint16] =
+  let params = commandLineParams()
+  for i in 0 ..< params.len:
+    if params[i] == "--connect" and i + 1 < params.len:
+      let parsed = parseHostPort(params[i + 1], DefaultNetPort.uint16)
+      return (true, parsed.host, parsed.port)
+  (false, "", DefaultNetPort.uint16)
 
 proc setEnginePaused(paused: bool) =
   ## Freezes the physics simulation while our update callback (rendering,
@@ -746,6 +795,28 @@ proc updateDeathFlash(deltaTime: float32) =
     discard setBackgroundColor(mainViewport, addr caveColor)
     viewportFlashActive = false
 
+proc updateClientFrame(deltaTime: float32) =
+  ## A networked client's per-frame work: consume queued host messages,
+  ## advance the HUD timers and follow the camera. No physics, no
+  ## contacts, no creatures - the host owns all of that.
+  for text in net.session.pendingText:
+    ui.showMessage(text, 1.6)
+  net.session.pendingText.setLen(0)
+  if gs.phase == phIntro:
+    gs.phaseTimer -= deltaTime
+    if gs.phaseTimer <= 0.0:
+      enterPhase(phPlaying)
+  elif gs.phase == phCountdown:
+    # After the host's countdown the snapshot phase takes over.
+    gs.phaseTimer -= deltaTime
+
+proc sendClientInput() =
+  ## Sends this tick's input for the local hero to the host.
+  if world.players.len == 0 or net.session.slot >= world.players.len:
+    return
+  let direction = movement.inputDirection(world.players[net.session.slot])
+  net.captureLocalInput(direction.x, direction.y)
+
 proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if isActive("Quit"):
     setEnginePaused(false)
@@ -753,6 +824,11 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     return
 
   let deltaTime = clockInfo.fDT.float32
+
+  # Network: drain ENet first so this tick's logic sees the newest
+  # snapshots (client) or player inputs (host).
+  if net.netActive():
+    net.pollEvents(deltaTime)
 
   if hasBeenActivated("Pause") and
       gs.phase in {phPlaying, phPaused}:
@@ -780,6 +856,19 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     discard screenshots.takeScreenshot()
 
   # Persist the actual pause semantics: the sim only runs when playing.
+  if net.isClient():
+    # A networked client never simulates the shared world: it renders the
+    # host's snapshots (applied in net.applyState) and sends its input.
+    updateClientFrame(deltaTime)
+    updateDeathFlash(deltaTime)
+    gs.worldClockTime += deltaTime
+    updateCamera(deltaTime)
+    ui.updateUi(deltaTime)
+    music.updateMusic()
+    sendClientInput()
+    net.clientFlush()
+    return
+
   if gs.phase != phPaused:
     contacts.processContacts()
 
@@ -872,6 +961,11 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
 
   if test.active:
     runTestScript(deltaTime)
+
+  if net.isHost():
+    inc net.session.tick
+    net.broadcastState(net.buildState(net.session.tick))
+    net.hostFlush()
 
   ## Speed snapshot for impact sounds: physics runs after this callback in
   ## the same clock tick, so this is the last chance to record pre-impact
@@ -973,9 +1067,112 @@ proc checkInputBindings(): bool =
       return false
   result = true
 
+proc checkNetProtocol(): bool =
+  ## Round-trips every wire message type, so a protocol change that breaks
+  ## encode/decode fails the normal startup test.
+  var failures = 0
+  template check(cond: untyped; what: string) =
+    if not cond:
+      echo "Startup check failed: net protocol ", what
+      inc failures
+
+  # Hello / Welcome
+  check(decodeHello(encodeHello()), "hello roundtrip")
+  var welcomeOut = NetWelcome(slot: 2, playerCount: 3, levelIndex: 4,
+    levelCount: 5, lives: 3, diamondScore: 100, timeBonusPerSecond: 5)
+  var welcomeIn: NetWelcome
+  check(decodeWelcome(encodeWelcome(welcomeOut), welcomeIn) and
+        welcomeIn == welcomeOut, "welcome roundtrip")
+
+  # LevelStart / Terrain / Event
+  var levelIndex, playerCount: uint8
+  check(decodeLevelStart(encodeLevelStart(3, 2), levelIndex, playerCount) and
+        levelIndex == 3 and playerCount == 2, "levelStart roundtrip")
+  let grid = "\x00\x01\x02\x03\x04\x01\x02\x03\x04\x00\x01\x02"
+  var gridOut: string
+  var gridW, gridH: int
+  check(decodeTerrain(encodeTerrain(grid, 4, 3), gridOut, gridW, gridH) and
+        gridOut == grid and gridW == 4 and gridH == 3, "terrain roundtrip")
+  var eventText: string
+  var eventDuration: float32
+  check(decodeEvent(encodeEvent("EXIT OPEN!", 2.0), eventText, eventDuration) and
+        eventText == "EXIT OPEN!" and abs(eventDuration - 2.0) < 0.001,
+        "event roundtrip")
+
+  # Input
+  var seqNo: uint32
+  var dx, dy: float32
+  check(decodeInput(encodeInput(99, -1.0, 0.5), seqNo, dx, dy) and
+        seqNo == 99 and abs(dx + 1.0) < 0.001 and abs(dy - 0.5) < 0.001,
+        "input roundtrip")
+
+  # State snapshot with every entity list populated
+  var stateOut = NetState(tick: 1234, timeLeft: 42.5, score: 700, collected: 4,
+    needed: 8, levelIndex: 2, phase: 3, flags: NetStateFlagExitOpen,
+    exitPresent: true, exitX: quantise(64.0), exitY: quantise(-32.0))
+  stateOut.heroes.add(NetHero(index: 0, character: 2, anim: 2,
+    flags: NetHeroFlagInvuln, lives: 2, x: quantise(10.5),
+    y: quantise(-20.25), vx: 235.0, vy: -235.0, invulnTimer: 1.5))
+  stateOut.heroes.add(NetHero(index: 1, character: 0, anim: 1, lives: 3,
+    x: quantise(-5.0), y: quantise(7.0)))
+  stateOut.boulders.add(NetBoulder(id: 7, kind: 3, x: quantise(32.0),
+    y: quantise(0.0), vx: 1.0, vy: 300.0))
+  stateOut.gems.add(NetGem(id: 9, x: quantise(-1.5), y: quantise(2.5)))
+  stateOut.creatures.add(NetCreature(id: 11, kind: 1, x: quantise(3.0),
+    y: quantise(4.0)))
+  var stateIn: NetState
+  check(decodeState(encodeState(stateOut), stateIn) and
+        stateIn.tick == stateOut.tick and stateIn.score == 700 and
+        stateIn.collected == 4 and stateIn.needed == 8 and
+        stateIn.heroes.len == 2 and stateIn.heroes[0].character == 2 and
+        stateIn.heroes[0].anim == 2 and
+        stateIn.heroes[0].lives == 2 and
+        abs(dequantise(stateIn.heroes[0].x) - 10.5) < 0.125 and
+        abs(dequantise(stateIn.heroes[0].y) + 20.25) < 0.125 and
+        abs(stateIn.heroes[0].vx - 235.0) < 0.01 and
+        stateIn.boulders.len == 1 and stateIn.boulders[0].kind == 3 and
+        abs(dequantise(stateIn.boulders[0].y)) < 0.125 and
+        stateIn.gems.len == 1 and stateIn.gems[0].id == 9 and
+        stateIn.creatures.len == 1 and stateIn.creatures[0].kind == 1 and
+        stateIn.exitPresent and
+        abs(dequantise(stateIn.exitX) - 64.0) < 0.125,
+        "state roundtrip")
+
+  # A snapshot of the live world must encode and decode. (This check runs
+  # before the first level is loaded, so the world may still be empty;
+  # what matters is that the encoding is consistent with the model.)
+  let live = encodeState(net.buildState(1))
+  var liveIn: NetState
+  check(live.withinLimit(net.NetMaxMessageSize) and
+        decodeState(live, liveIn) and liveIn.tick == 1 and
+        liveIn.heroes.len == world.players.len,
+        "live world snapshot")
+
+  # Garbage must never decode or crash.
+  var junk: NetState
+  check(not decodeState("", junk), "empty state rejected")
+  check(not decodeState("\x07\x01", junk), "truncated state rejected")
+  check(not decodeHello("\x01\x00"), "wrong version hello rejected")
+
+  result = failures == 0
+
+proc checkNetHandshake(): bool =
+  ## Two ENet hosts in this process complete a real Hello/Welcome handshake.
+  let probePort = 16789'u16
+  let outcome = net.runNetSelfTest(probePort)
+  if not outcome.ok:
+    echo "Startup check failed: net handshake (", outcome.message, ")"
+    return false
+  result = true
+
 proc runConfigChecks(): bool =
   if not checkInputBindings():
     return false
+  if not checkNetProtocol():
+    return false
+  when not defined(testNoNetCheck):
+    if not checkNetHandshake():
+      return false
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
@@ -1270,7 +1467,29 @@ proc init(): orxSTATUS {.cdecl.} =
     return STATUS_FAILURE
   creatures.spawnPending()
   amoeba.resetAmoeba()
-  if startupTest or startupTestMp:
+  let hostSpec = netHostSpec()
+  let clientSpec = netClientSpec()
+  if hostSpec.requested:
+    if net.startHost(hostSpec.port):
+      gs.playerCount = 1
+      gs.joined[0] = true
+      echo "Net: hosting on port ", hostSpec.port
+      showLevelIntro()
+    else:
+      echo "Net: could not host: ", net.session.error
+      enterPhase(phModeSelect)
+      menu.showMenu()
+    music.updateMusic()
+  elif clientSpec.requested:
+    if net.startClient(clientSpec.host, clientSpec.port):
+      echo "Net: connecting to ", clientSpec.host, ":", clientSpec.port
+      enterPhase(phIntro)
+    else:
+      echo "Net: could not connect: ", net.session.error
+      enterPhase(phModeSelect)
+      menu.showMenu()
+    music.updateMusic()
+  elif startupTest or startupTestMp:
     showLevelIntro()
     music.updateMusic()
   else:
