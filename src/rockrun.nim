@@ -450,6 +450,8 @@ proc reloadLevel() =
   if world.loadWorld(gs.levelIndex):
     creatures.spawnPending()
     amoeba.resetAmoeba()
+    # A host owns the cave: tell the clients which one and resend terrain.
+    net.hostLevelChanged()
     if test.active and gs.levelIndex == 1:
       # Record cave-2 creature positions so the test can verify they
       # actually move (wall-hugging steering).
@@ -471,6 +473,7 @@ proc startRun() =
     return
   creatures.spawnPending()
   amoeba.resetAmoeba()
+  net.hostLevelChanged()
   music.updateMusic()
   showLevelIntro()
 
@@ -868,8 +871,19 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     ui.updateUi(deltaTime)
     music.updateMusic()
     sendClientInput()
+    # Snapshot reconciliation destroys and creates objects just like the
+    # host's game logic does, so the deferred delete/spawn queues must be
+    # flushed here too - otherwise a dug cell or a collected gem keeps
+    # drawing forever on the client.
+    world.flushDestroyed()
+    world.flushPendingSpawns()
     net.clientFlush()
     return
+
+  if net.isHost() and net.netDiagWalk:
+    # Test hook: the host hero walks right (and digs) so the terrain-diff
+    # path can be exercised without a human at the keyboard.
+    movement.movementOverride[0] = some((1.0'f32, 0.0'f32))
 
   if gs.phase != phPaused:
     contacts.processContacts()
@@ -1100,6 +1114,16 @@ proc checkNetProtocol(): bool =
   check(decodeEvent(encodeEvent("EXIT OPEN!", 2.0), eventText, eventDuration) and
         eventText == "EXIT OPEN!" and abs(eventDuration - 2.0) < 0.001,
         "event roundtrip")
+
+  # Terrain diff
+  var changesOut = @[NetCellChange(index: 0'u16, code: 0'u8),
+                     NetCellChange(index: 1299'u16, code: 3'u8),
+                     NetCellChange(index: 5'u16, code: 1'u8)]
+  var changesIn: seq[NetCellChange]
+  check(decodeTerrainDiff(encodeTerrainDiff(changesOut), changesIn) and
+        changesIn == changesOut, "terrain diff roundtrip")
+  check(not decodeTerrainDiff("\x09\x01", changesIn),
+        "truncated terrain diff rejected")
 
   # Input
   var seqNo: uint32

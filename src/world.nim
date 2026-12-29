@@ -1052,51 +1052,62 @@ proc terrainGrid*(): string =
         else: 0'u8
       result[index] = char(code)
 
-proc terrainMatches*(grid: string): bool =
-  ## True when `grid` still describes the current cave (used to avoid
-  ## resending the terrain every tick).
-  if grid.len != worldW * worldH:
-    return false
-  result = terrainGrid() == grid
+proc applyTerrainCell*(x, y: int; code: uint8) =
+  ## Makes one structural cell match a network terrain code: 0 empty,
+  ## 1 sand, 2 brick, 3 steel, 4 amoeba. Idempotent - a cell that already
+  ## has the wanted content is left alone, so applying a diff twice or
+  ## re-applying a full grid never churns physics bodies.
+  if x < 0 or x >= worldW or y < 0 or y >= worldH:
+    return
+  let index = cellIndex(x, y)
+  case code
+  of 0'u8:
+    clearCell(x, y)
+  of 1'u8:
+    if sandCells[index].big == nil and grainCounts[index] == 0:
+      # A refined cell has grains instead of a big block; if the host says
+      # sand the big block is enough for the client's picture.
+      if blocks[index].kind != cbNone:
+        clearCell(x, y)
+      let sand = objectCreateFromConfig("Sand32")
+      if sand != nil:
+        discard sand.setPosition(cellWorld(x, y))
+        dirts.add(sand)
+        sandCells[index].big = sand
+        sandCells[index].center = cellWorld(x, y)
+  of 2'u8:
+    if blocks[index].kind != cbBrick:
+      clearCell(x, y)
+      let wall = objectCreateFromConfig("Wall")
+      if wall != nil:
+        discard wall.setPosition(cellWorld(x, y))
+        wallObjects.add(wall)
+        blocks[index] = CellBlock(kind: cbBrick, obj: wall)
+  of 3'u8:
+    if blocks[index].kind != cbSteel:
+      clearCell(x, y)
+      let wall = objectCreateFromConfig("Steel")
+      if wall != nil:
+        discard wall.setPosition(cellWorld(x, y))
+        wallObjects.add(wall)
+        blocks[index] = CellBlock(kind: cbSteel, obj: wall)
+  of 4'u8:
+    if blocks[index].kind != cbAmoeba:
+      clearCell(x, y)
+      discard placeAmoebaCell(x, y)
+  else:
+    discard
 
 proc applyTerrainGrid*(grid: string; width, height: int): bool =
   ## Rebuilds the structural cells from a network terrain grid. Used by a
-  ## client that joined mid-run (or after a host resync): every cell is
-  ## cleared first, then the grid is re-materialised.
+  ## client that joined mid-run (or after a host resync).
   if width <= 0 or height <= 0 or grid.len != width * height:
     return false
   if width != worldW or height != worldH:
     return false
   for y in 0 ..< worldH:
     for x in 0 ..< worldW:
-      let code = uint8(grid[cellIndex(x, y)])
-      if code == 0:
-        clearCell(x, y)
-      elif code == 1 and sandCells[cellIndex(x, y)].big == nil and
-          grainCounts[cellIndex(x, y)] == 0:
-        let sand = objectCreateFromConfig("Sand32")
-        if sand != nil:
-          discard sand.setPosition(cellWorld(x, y))
-          dirts.add(sand)
-          sandCells[cellIndex(x, y)].big = sand
-          sandCells[cellIndex(x, y)].center = cellWorld(x, y)
-      elif code == 2 and blocks[cellIndex(x, y)].kind != cbBrick:
-        clearCell(x, y)
-        let wall = objectCreateFromConfig("Wall")
-        if wall != nil:
-          discard wall.setPosition(cellWorld(x, y))
-          wallObjects.add(wall)
-          blocks[cellIndex(x, y)] = CellBlock(kind: cbBrick, obj: wall)
-      elif code == 3 and blocks[cellIndex(x, y)].kind != cbSteel:
-        clearCell(x, y)
-        let wall = objectCreateFromConfig("Steel")
-        if wall != nil:
-          discard wall.setPosition(cellWorld(x, y))
-          wallObjects.add(wall)
-          blocks[cellIndex(x, y)] = CellBlock(kind: cbSteel, obj: wall)
-      elif code == 4 and blocks[cellIndex(x, y)].kind != cbAmoeba:
-        clearCell(x, y)
-        discard placeAmoebaCell(x, y)
+      applyTerrainCell(x, y, uint8(grid[cellIndex(x, y)]))
   result = true
 
 proc netBoulderKind*(gameObject: ptr orxOBJECT): uint8 =
@@ -1133,3 +1144,10 @@ proc clearDynamicEntities*() =
     destroyObject(gameObject)
   destroyObject(exitObject)
   exitObject = nil
+
+proc sandCellCount*(): int =
+  ## Number of cells currently holding sand (big block or fine grains) -
+  ## the terrain-diff diagnostic: digging must make this shrink.
+  for index in 0 ..< blocks.len:
+    if sandCells[index].big != nil or grainCounts[index] > 0:
+      inc result

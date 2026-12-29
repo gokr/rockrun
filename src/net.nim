@@ -59,9 +59,10 @@ type
     snapshotsReceived*: int
     inputsSent*: int
     snapshotsSent*: int
-    terrainSent*: bool
     ## Host side: remote peers and the slot each plays.
     peers*: Table[int, ptr ENetPeer]
+    ## Slots whose peer has the full terrain grid for the current cave.
+    terrainAcked*: Table[int, bool]
     ## Latest state received (client) for HUD/rendering.
     state*: NetState
     ## Input actions queued from the local player (client).
@@ -78,6 +79,10 @@ var
   boulderIds: Table[pointer, uint32]
   gemIds: Table[pointer, uint32]
   creatureIds: Table[pointer, uint32]
+
+# Host-side terrain shadow: the grid the clients were last told about.
+# Compared against the live world each tick; only changed cells are sent.
+var hostTerrainGrid = ""
 
 # Client-side: snapshot id -> the local object drawing it.
 var
@@ -197,11 +202,14 @@ proc reconcileExit(s: NetState) =
     discard world.exitObject.setWorldPosition(newVector(
       dequantise(s.exitX), dequantise(s.exitY), world.ExitZ))
 
-let netDiag = getEnv("ROCKRUN_NET_DIAG") != ""
+let netDiag* = getEnv("ROCKRUN_NET_DIAG") != ""
+  ## ROCKRUN_NET_DIAG=1 prints per-second snapshot/sand diagnostics; the
+  ## loopback smoke test (tools/test_net.sh) greps them.
 
 let netDiagWalk* = getEnv("ROCKRUN_NET_WALK") != ""
-  ## Test hook: a client walks right, so the input->snapshot path can be
-  ## exercised without a human at the keyboard.
+  ## ROCKRUN_NET_WALK=1 makes the local hero walk right (client: sent as
+  ## input, host: applied to slot 0), so the input and terrain paths can
+  ## be exercised without a human at the keyboard.
 
 proc netActive*(): bool {.inline.} =
   ## True when a network session (host or client) is running.
@@ -341,15 +349,56 @@ proc broadcastControl(data: string) =
     return
   session.host.broadcast(data, channel = ControlChannel, reliable = true)
 
-proc maybeSendTerrain(peer: ptr ENetPeer) =
-  ## Sends the cave grid once per client, then only on change.
-  if session.terrainSent:
+proc sendFullTerrain(peer: ptr ENetPeer) =
+  ## Sends the whole cave grid to one peer (join, or after a cave change).
+  if peer == nil:
     return
   let grid = world.terrainGrid()
   if grid.len == 0:
     return
   sendControl(peer, encodeTerrain(grid, world.worldW, world.worldH))
-  session.terrainSent = true
+
+proc resetTerrainSync() =
+  ## Host: the cave changed - every peer needs the full grid again, and
+  ## the diff baseline restarts from the new cave.
+  hostTerrainGrid = world.terrainGrid()
+  for slot in session.terrainAcked.keys:
+    session.terrainAcked[slot] = false
+
+proc sendTerrainDiffs() =
+  ## Host: compares the live cave with the grid the clients know and sends
+  ## the changed cells. Digging, blast damage and amoeba growth all move
+  ## cells, so this is what lets a client see the host's terrain change.
+  if not isHost() or session.host == nil or session.peers.len == 0:
+    return
+  let cellCount = world.worldW * world.worldH
+  if cellCount == 0:
+    return
+  if hostTerrainGrid.len != cellCount:
+    resetTerrainSync()
+  let grid = world.terrainGrid()
+  # Peers that joined since the last full send get the whole grid instead
+  # of a diff they have no baseline for.
+  for slot, peer in session.peers:
+    if not session.terrainAcked.getOrDefault(slot, false):
+      sendFullTerrain(peer)
+      session.terrainAcked[slot] = true
+  var changes: seq[NetCellChange]
+  for index in 0 ..< cellCount:
+    if grid[index] != hostTerrainGrid[index]:
+      changes.add(NetCellChange(index: uint16(index),
+                                code: uint8(grid[index])))
+      if changes.len >= NetMaxTerrainChanges:
+        break
+  if changes.len == 0:
+    return
+  let data = encodeTerrainDiff(changes)
+  for _, peer in session.peers:
+    sendControl(peer, data)
+  # Only the cells we actually sent become the new baseline; a cap hit
+  # leaves the rest for the next tick.
+  for change in changes:
+    hostTerrainGrid[change.index] = char(change.code)
 
 # ---------------------------------------------------------------------------
 # Start / stop
@@ -368,7 +417,7 @@ proc startHost*(port: uint16; playerCount = 1): bool =
   session.slot = 0
   session.playerCount = playerCount
   session.connected = true
-  session.terrainSent = false
+  resetTerrainSync()
   result = true
 
 proc startClient*(host: string; port: uint16): bool =
@@ -413,7 +462,8 @@ proc applyState(s: NetState) =
          " localPlayers=", world.players.len,
          " liveBoulders=", world.boulders.len, " liveGems=", world.gems.len,
          " trackB=", clientBoulders.len, " trackG=", clientGems.len,
-         " slot=", session.slot, " heroes:", heroPositions(s)
+         " slot=", session.slot, " heroes:", heroPositions(s),
+         " sand=", world.sandCellCount()
   gs.timeLeft = s.timeLeft
   gs.score = int(s.score)
   gs.collected = int(s.collected)
@@ -501,8 +551,9 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         lives: uint8(clamp(gs.runLives[slot], 0, 255)),
         diamondScore: uint16(clamp(gs.diamondScore, 0, 65535)),
         timeBonusPerSecond: uint16(clamp(gs.timeBonusPerSecond, 0, 65535)))))
-      session.terrainSent = false
-      maybeSendTerrain(peer)
+      # This peer has no terrain baseline yet: the diff pass sends it the
+      # full grid on the next tick.
+      session.terrainAcked[slot] = false
   of nmWelcome:
     if isClient():
       var welcome: NetWelcome
@@ -531,7 +582,6 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         gs.playerCount = int(playerCount)
         discard world.loadWorld(int(levelIndex))
         creatures.spawnPending()
-        session.terrainSent = false
         gs.hudDirty = true
   of nmTerrain:
     if isClient():
@@ -545,6 +595,16 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         world.clearDynamicEntities()
         resetClientEntities()
         creatures.clearCreatures()
+        gs.hudDirty = true
+  of nmTerrainDiff:
+    if isClient():
+      var changes: seq[NetCellChange]
+      if decodeTerrainDiff(data, changes):
+        for change in changes:
+          let index = int(change.index)
+          if index < world.worldW * world.worldH:
+            world.applyTerrainCell(index mod world.worldW,
+                                   index div world.worldW, change.code)
         gs.hudDirty = true
   of nmEvent:
     if isClient():
@@ -634,6 +694,16 @@ proc pollEvents*(deltaTime: float32) =
 # Per-tick driver
 # ---------------------------------------------------------------------------
 
+proc hostLevelChanged*() =
+  ## Host: the cave was (re)loaded - tell every client which cave and give
+  ## them its full terrain grid again. Called by rockrun's reloadLevel /
+  ## startRun / completeLevel paths.
+  if not isHost() or session.host == nil:
+    return
+  broadcastControl(encodeLevelStart(uint8(clamp(gs.levelIndex, 0, 255)),
+                                    uint8(clamp(session.playerCount, 1, 4))))
+  resetTerrainSync()
+
 proc broadcastState*(s: NetState) =
   ## Host: sends one snapshot to every joined client on the unreliable
   ## channel. Called once per simulated tick.
@@ -647,10 +717,11 @@ proc broadcastState*(s: NetState) =
   if netDiag and session.tick mod 60 == 0:
     echo "NETDIAG host tick=", session.tick, " bytes=", data.len,
          " peers=", session.peers.len, " heroes=", s.heroes.len,
-         " boulders=", s.boulders.len
+         " boulders=", s.boulders.len, " sand=", world.sandCellCount()
   for _, peer in session.peers:
     sendState(peer, data)
     inc session.snapshotsSent
+  sendTerrainDiffs()
 
 proc captureLocalInput*(dx, dy: float32) =
   ## Client: sends this tick's input to the host (unreliable).

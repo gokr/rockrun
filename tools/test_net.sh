@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 
 # The host runs a bit longer than the client so the join happens during play.
-ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
 HOST_PID=$!
 sleep 4
 
@@ -60,6 +60,29 @@ if [ "$count" -gt 0 ] && [ "$last" != "$first" ]; then
   echo "  [OK] client input moved its hero (x $first -> $last over $count samples)"
 else
   echo "  [FAIL] client input did not move its hero (x $first -> $last over $count samples)"
+  fail=1
+fi
+
+# Digging must replicate: the host hero walks and digs (ROCKRUN_NET_WALK),
+# so the sand-cell count must shrink on the host AND on the client's
+# terrain (the host sends per-cell terrain diffs).
+sand_line() {
+  grep -a "$2" "$1" | sed -n 's/.*sand=\([0-9]*\).*/\1/p'
+}
+host_sand=$(sand_line "$HOSTLOG" "NETDIAG host" | awk 'NR==1{first=$1} {last=$1} END{print first, last}')
+client_sand=$(sand_line "$CLIENTLOG" "client snapshots=" | awk 'NR==1{first=$1} {last=$1} END{print first, last}')
+set -- $host_sand; h_first=$1; h_last=$2
+set -- $client_sand; c_first=$1; c_last=$2
+if [ -n "$h_last" ] && [ "$h_last" -lt "$h_first" ]; then
+  echo "  [OK] host terrain changed (sand cells $h_first -> $h_last)"
+else
+  echo "  [FAIL] host terrain did not change (sand cells $h_first -> $h_last)"
+  fail=1
+fi
+if [ -n "$c_last" ] && [ "$c_last" -lt "$c_first" ]; then
+  echo "  [OK] client saw the host's digging (sand cells $c_first -> $c_last)"
+else
+  echo "  [FAIL] client did not see terrain change (sand cells $c_first -> $c_last)"
   fail=1
 fi
 

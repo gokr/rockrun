@@ -28,6 +28,7 @@ type
     nmEvent = 6 ## host -> client (reliable): transient UI message
     nmState = 7 ## host -> client (unreliable): world snapshot
     nmBye = 8 ## either way (reliable): leaving
+    nmTerrainDiff = 9 ## host -> client (reliable): changed cells only
 
   NetHero* = object
     index*: uint8 ## player slot 0..3
@@ -429,6 +430,44 @@ proc decodeState*(data: string; s: var NetState): bool =
   s.exitPresent = r.getU8(ok) != 0
   s.exitX = r.getI16(ok)
   s.exitY = r.getI16(ok)
+  result = ok
+
+# ---------------------------------------------------------------------------
+# Terrain diff (host -> client, reliable): only the cells that changed
+# ---------------------------------------------------------------------------
+
+type
+  NetCellChange* = object
+    index*: uint16 ## y * width + x in the cave grid
+    code*: uint8 ## same codes as the terrain grid
+
+const
+  ## A dug cell costs 3 bytes; cap a single diff message so a huge blast
+  ## is spread over several ticks instead of one oversized datagram.
+  NetMaxTerrainChanges* = 340
+
+proc encodeTerrainDiff*(changes: openArray[NetCellChange]): string =
+  var w = newMessage(nmTerrainDiff)
+  w.putU16(uint16(changes.len))
+  for change in changes:
+    w.putU16(change.index)
+    w.putU8(change.code)
+  result = w.data
+
+proc decodeTerrainDiff*(data: string; changes: var seq[NetCellChange]): bool =
+  var r = NetReader(data: data, pos: 1)
+  var ok = true
+  let count = r.getU16(ok).int
+  if not ok or count > NetMaxTerrainChanges:
+    return false
+  changes.setLen(0)
+  for _ in 0 ..< count:
+    var change: NetCellChange
+    change.index = r.getU16(ok)
+    change.code = r.getU8(ok)
+    if not ok:
+      return false
+    changes.add(change)
   result = ok
 
 # ---------------------------------------------------------------------------

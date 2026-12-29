@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dug terrain never reached network clients.** The cave grid was sent
+  once at join and never again, so a client saw the cave as it was when
+  it connected: dirt stayed put, blasts were invisible. The host now
+  sends per-cell `TerrainDiff` messages every tick for the cells that
+  changed (capped per tick), and a cave change broadcasts `LevelStart`
+  plus a fresh full grid. A second joiner now also gets the grid (the
+  "grid sent" flag was global, not per peer).
+- **A network client never deleted anything.** The client frame
+  early-returned before `world.flushDestroyed` / `flushPendingSpawns`,
+  so removed objects (dug cells, collected gems, despawned snapshots)
+  kept drawing.
 - **Pause froze the game logic but not the physics.** ORX treats a
   `CLOCK_MODIFIER_MULTIPLY` of `0.0` as "modifier disabled", so boulders
   kept falling while the game said PAUSED. Pause now uses

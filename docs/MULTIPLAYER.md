@@ -83,10 +83,10 @@ Design (see `src/net.nim`, `src/netproto.nim`):
 - **Wire protocol** (`src/netproto.nim`, pure Nim, no ORX/ENet): a tag
   byte plus little-endian fields. Positions are int16 fixed point at 1/8
   world unit. Messages: `Hello`, `Welcome` (assigned slot, cave index,
-  quota/lives/score config), `LevelStart`, `Terrain` (the cell grid,
-  0 empty / 1 sand / 2 brick / 3 steel / 4 amoeba), `Event` (transient
-  UI text), `Input` (seq + direction), `State` (the per-tick snapshot),
-  `Bye`.
+  quota/lives/score config), `LevelStart`, `Terrain` (the whole cell
+  grid, 0 empty / 1 sand / 2 brick / 3 steel / 4 amoeba), `TerrainDiff`
+  (only the cells that changed), `Event` (transient UI text), `Input`
+  (seq + direction), `State` (the per-tick snapshot), `Bye`.
 - **Two ENet channels.** Channel 0 is reliable for control (hello,
   welcome, terrain, events); channel 1 is unreliable for the per-tick
   input and snapshot streams, so a lost snapshot never blocks a level
@@ -101,8 +101,23 @@ Design (see `src/net.nim`, `src/netproto.nim`):
   (`entityId`, tables pruned as objects die), because a destroyed body's
   pointer can be reused by the allocator and would otherwise alias a
   corpse on the client.
+- **Terrain is replicated, not just sent at join.** The host keeps a
+  shadow copy of the grid the clients were last told about and, at the
+  end of every tick, sends a `TerrainDiff` with the changed cells (capped
+  at `NetMaxTerrainChanges` per tick; the rest follows next tick).
+  Digging, blast damage and amoeba growth all move cells, so this is what
+  makes dirt disappear on a client. A peer that just joined gets the full
+  grid (`Terrain`) instead of a diff it has no baseline for; a cave change
+  broadcasts `LevelStart` and re-sends the full grid to everyone.
 - **Joining mid-run** works: the client gets the cave's terrain grid,
   then the snapshot stream creates/moves/destroys its dynamic entities.
+  After applying the grid the client drops the local level's own dynamic
+  entities (`world.clearDynamicEntities`), so the host's set is the only
+  one.
+- **The client flushes the deferred delete/spawn queues** in its own
+  frame path (it early-returns before the host's `flushDestroyed` /
+  `flushPendingSpawns`); without that a dug cell or a collected gem keeps
+  drawing forever.
 - **Player slots are index-stable.** `world.ensurePlayerSlot` /
   `hasPlayerSlot` / `appendPlayer` keep `players[i]` equal to slot `i`
   (missing slots are inert placeholders), so a slot-3 join cannot shift
