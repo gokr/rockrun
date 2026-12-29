@@ -165,6 +165,38 @@ crush rule, landing thud speeds) must use the pre-step speed snapshot
 (`contacts.snapshotSpeeds`), not the live body speed - the solver has
 already zeroed it by then, which made crushed heroes invincible.
 
+## Dedicated (headless) party server
+
+One party per process. Build with `nimble build_server` (which needs ORX
+built with `-D__orxHEADLESS__`; see the notes below) and run:
+
+```
+build/server/rockrun --server [PORT] [--token XXXX]
+```
+
+- No window, no GL, no audio: the headless build links ORX's Dummy
+  display and sound plugins.
+- **No local player.** The cave loads with zero heroes and the clock is
+  held until somebody joins; the first joiner gets **slot 0**.
+- **Party token**: 4 characters from a 31-symbol alphabet (no 0/O/1/I/L,
+  so it can be read out loud). Printed at startup, or fixed with
+  `--token`. Clients join with `--token XXXX`; a wrong token is refused
+  and the client shows "host closed the session". The first joiner is
+  told the token in-game so they can pass it on out-of-band.
+- When the last client leaves, the server reloads the cave, clears the
+  heroes, generates a fresh token and waits again - ready for the next
+  group.
+- Footprint measured on this machine: **~15.9 MB RSS, 9 threads**, and a
+  joining client adds ~5 KB. Several parties therefore want several
+  processes (one per port) rather than one process serving many.
+- Object configs carry an explicit `Size` because the physics shape used
+  to come from the graphic size, and a headless build has no graphics -
+  a zero-size Box2D box asserts in `b2PolygonShape::Set`.
+
+`nimble test_server` (`tools/test_server.sh`) starts a server, checks the
+token, refuses a wrong one, joins with the right one (slot 0, cave
+visible) and verifies the reset for the next party.
+
 Testing: `nimble test_net` (`tools/test_net.sh`) runs a host and a client
 over loopback, checks the handshake, that the joining hero appears and
 that the client's input moves its hero; `--startup-test` additionally

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Headless dedicated party server**: `build/server/rockrun --server
+  [PORT]` runs one party with no window, no GL and no audio (ORX Dummy
+  display/sound plugins). No local player - the first joiner takes slot
+  0. A 4-character party token (readable alphabet, no 0/O/1/I/L) is
+  printed at start and shared by the first joiner; joiners pass
+  `--token XXXX` and a wrong one is refused. The server resets to a fresh
+  cave and a new token when the last player leaves. ~15.9 MB RSS.
+  Build with `nimble build_server`, test with `nimble test_server`.
 - **Firefly explosions are now real explosions.** A firefly blast is a 5x5
   (radius 2) detonation instead of a 3x3 puff: a fireball plus a heavy dust
   storm, screen shake, and everything caught in it dies - heroes, other
