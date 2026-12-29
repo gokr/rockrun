@@ -19,7 +19,7 @@
 ##  * The module never touches ORX physics directly except through
 ##    world.nim helpers, and only the host runs contacts/creatures/amoeba.
 
-import std/[os, options, strutils, tables]
+import std/[os, options, sets, strutils, tables]
 import norx
 import enet
 import game
@@ -54,7 +54,6 @@ type
     tick*: uint32
     lastStateTick*: uint32
     lastInputSeq*: uint32
-    inputSendCounter*: int
     connectStarted*: float32
     lastSnapshotSize*: int
     snapshotsReceived*: int
@@ -71,7 +70,138 @@ type
 
 var session*: NetSession
 
+# Host-side stable entity ids. A destroyed body's pointer can be reused by
+# the allocator, so a bare pointer is not a usable id across frames: the
+# host hands out monotonic ids and remembers which object owns which.
+var
+  nextEntityId = 1'u32
+  boulderIds: Table[pointer, uint32]
+  gemIds: Table[pointer, uint32]
+  creatureIds: Table[pointer, uint32]
+
+# Client-side: snapshot id -> the local object drawing it.
+var
+  clientBoulders: Table[uint32, ptr orxOBJECT]
+  clientGems: Table[uint32, ptr orxOBJECT]
+  clientCreatures: Table[uint32, ptr orxOBJECT]
+
+proc entityId(table: var Table[pointer, uint32];
+              obj: ptr orxOBJECT): uint32 =
+  ## Stable id of an object for as long as it lives.
+  let key = cast[pointer](obj)
+  if table.hasKey(key):
+    return table[key]
+  result = nextEntityId
+  inc nextEntityId
+  table[key] = result
+
+proc forgetDeadIds(table: var Table[pointer, uint32]) =
+  ## Drops ids whose objects are gone so the tables stay bounded. Called
+  ## once per host tick after the world flushed its deletions.
+  var doomed: seq[pointer]
+  for key in table.keys:
+    let obj = cast[ptr orxOBJECT](key)
+    if obj == nil or world.isDestroyed(obj):
+      doomed.add(key)
+  for key in doomed:
+    table.del(key)
+
+proc resetClientEntities() =
+  ## Client: forget every replicated entity (level change / teardown).
+  clientBoulders.clear()
+  clientGems.clear()
+  clientCreatures.clear()
+
+proc reconcileBoulders(s: NetState) =
+  ## Client: create/move/destroy boulders so the local scene matches the
+  ## snapshot. Physics is off on a client, so placing bodies is enough.
+  var seen = initHashSet[uint32]()
+  for entry in s.boulders:
+    seen.incl(entry.id)
+    var obj = clientBoulders.getOrDefault(entry.id, nil)
+    if obj == nil or world.isDestroyed(obj):
+      obj = objectCreateFromConfig(world.boulderConfigFor(entry.kind))
+      if obj == nil:
+        continue
+      world.boulders.add(obj)
+      clientBoulders[entry.id] = obj
+    discard obj.setWorldPosition(newVector(
+      dequantise(entry.x), dequantise(entry.y), world.BoulderZ))
+    discard obj.setSpeed(newVector(entry.vx, entry.vy, 0.0'f32))
+  var doomed: seq[uint32]
+  for id in clientBoulders.keys:
+    if id notin seen:
+      doomed.add(id)
+  for id in doomed:
+    let obj = clientBoulders[id]
+    clientBoulders.del(id)
+    world.destroyObject(obj)
+
+proc reconcileGems(s: NetState) =
+  var seen = initHashSet[uint32]()
+  for entry in s.gems:
+    seen.incl(entry.id)
+    var obj = clientGems.getOrDefault(entry.id, nil)
+    if obj == nil or world.isDestroyed(obj):
+      obj = objectCreateFromConfig("Diamond")
+      if obj == nil:
+        continue
+      discard obj.addFX("SparkleFX")
+      world.gems.add(obj)
+      clientGems[entry.id] = obj
+    discard obj.setWorldPosition(newVector(
+      dequantise(entry.x), dequantise(entry.y), world.GemZ))
+  var doomed: seq[uint32]
+  for id in clientGems.keys:
+    if id notin seen:
+      doomed.add(id)
+  for id in doomed:
+    let obj = clientGems[id]
+    clientGems.del(id)
+    world.destroyObject(obj)
+
+proc reconcileCreatures(s: NetState) =
+  var seen = initHashSet[uint32]()
+  for entry in s.creatures:
+    seen.incl(entry.id)
+    var obj = clientCreatures.getOrDefault(entry.id, nil)
+    if obj == nil or world.isDestroyed(obj):
+      let kind = (if entry.kind == 0'u8: ckFirefly else: ckButterfly)
+      obj = objectCreateFromConfig(
+        if kind == ckFirefly: "Firefly" else: "Butterfly")
+      if obj == nil:
+        continue
+      discard obj.addFX("SparkleFX")
+      creatures.creatures.add(Creature(obj: obj, kind: kind))
+      clientCreatures[entry.id] = obj
+    discard obj.setWorldPosition(newVector(
+      dequantise(entry.x), dequantise(entry.y), world.CreatureZ))
+  var doomed: seq[uint32]
+  for id in clientCreatures.keys:
+    if id notin seen:
+      doomed.add(id)
+  for id in doomed:
+    let obj = clientCreatures[id]
+    clientCreatures.del(id)
+    for i in countdown(creatures.creatures.high, 0):
+      if creatures.creatures[i].obj == obj:
+        creatures.creatures.delete(i)
+    world.destroyObject(obj)
+
+proc reconcileExit(s: NetState) =
+  if not s.exitPresent:
+    return
+  if world.exitObject == nil or world.isDestroyed(world.exitObject):
+    world.exitObject = objectCreateFromConfig("Exit")
+  if world.exitObject != nil:
+    discard world.exitObject.setWorldPosition(newVector(
+      dequantise(s.exitX), dequantise(s.exitY), world.ExitZ))
+
 let netDiag = getEnv("ROCKRUN_NET_DIAG") != ""
+
+let netDiagWalk* = getEnv("ROCKRUN_NET_WALK") != ""
+  ## Test hook: a client walks right, so the input->snapshot path can be
+  ## exercised without a human at the keyboard.
 
 proc netActive*(): bool {.inline.} =
   ## True when a network session (host or client) is running.
@@ -82,6 +212,7 @@ proc isClient*(): bool {.inline.} = session.role == nrClient
 
 proc stop*() =
   ## Tears the session down and frees the ENet host.
+  resetClientEntities()
   if session.host != nil:
     if session.peer != nil:
       disconnectNow(session.peer)
@@ -147,7 +278,7 @@ proc buildState*(tick: uint32): NetState =
     let position = boulder.getWorldPosition()
     let speed = boulder.getSpeed()
     result.boulders.add(NetBoulder(
-      id: cast[uint32](cast[uint](boulder) and 0xFFFFFFFF'u),
+      id: entityId(boulderIds, boulder),
       kind: world.netBoulderKind(boulder),
       x: quantise(position.fX),
       y: quantise(position.fY),
@@ -159,7 +290,7 @@ proc buildState*(tick: uint32): NetState =
       continue
     let position = gem.getWorldPosition()
     result.gems.add(NetGem(
-      id: cast[uint32](cast[uint](gem) and 0xFFFFFFFF'u),
+      id: entityId(gemIds, gem),
       x: quantise(position.fX),
       y: quantise(position.fY)))
 
@@ -168,7 +299,7 @@ proc buildState*(tick: uint32): NetState =
       continue
     let position = creature.obj.getWorldPosition()
     result.creatures.add(NetCreature(
-      id: cast[uint32](cast[uint](creature.obj) and 0xFFFFFFFF'u),
+      id: entityId(creatureIds, creature.obj),
       kind: (if creature.kind == ckFirefly: 0'u8 else: 1'u8),
       x: quantise(position.fX),
       y: quantise(position.fY)))
@@ -259,9 +390,15 @@ proc startClient*(host: string; port: uint16): bool =
 # Client: apply a received state to the local world (visual only)
 # ---------------------------------------------------------------------------
 
-proc snapshotText(s: NetState): string =
-  ## Short HUD line for a client (phase/lives feed is separate).
+proc heroPositions(s: NetState): string =
   result = ""
+  for hero in s.heroes:
+    result.add(" [")
+    result.add($hero.index)
+    result.add("]=")
+    result.add($(dequantise(hero.x).int))
+    result.add(",")
+    result.add($(dequantise(hero.y).int))
 
 proc applyState(s: NetState) =
   ## Client-side: mirror the host's world. Physics is not re-simulated -
@@ -274,7 +411,9 @@ proc applyState(s: NetState) =
          " tick=", s.tick, " phase=", s.phase, " heroes=", s.heroes.len,
          " boulders=", s.boulders.len, " timeLeft=", s.timeLeft,
          " localPlayers=", world.players.len,
-         " liveBoulders=", world.boulders.len, " slot=", session.slot
+         " liveBoulders=", world.boulders.len, " liveGems=", world.gems.len,
+         " trackB=", clientBoulders.len, " trackG=", clientGems.len,
+         " slot=", session.slot, " heroes:", heroPositions(s)
   gs.timeLeft = s.timeLeft
   gs.score = int(s.score)
   gs.collected = int(s.collected)
@@ -322,6 +461,10 @@ proc applyState(s: NetState) =
          else: wantAnim & "P" & $(hero.character + 1))
       discard hero.obj.setCurrentAnim(fullName.cstring)
 
+  reconcileBoulders(s)
+  reconcileGems(s)
+  reconcileCreatures(s)
+  reconcileExit(s)
   gs.hudDirty = true
 
 # ---------------------------------------------------------------------------
@@ -367,6 +510,14 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
         session.slot = int(welcome.slot)
         session.playerCount = int(welcome.playerCount)
         session.connected = true
+        # Match the host's cave before its terrain grid arrives: the grid
+        # is applied against worldW/worldH.
+        if int(welcome.levelIndex) != gs.levelIndex:
+          gs.levelIndex = int(welcome.levelIndex)
+          discard world.loadWorld(int(welcome.levelIndex))
+        world.clearDynamicEntities()
+        creatures.clearCreatures()
+        resetClientEntities()
         gs.levelCount = int(welcome.levelCount)
         gs.diamondScore = int(welcome.diamondScore)
         gs.timeBonusPerSecond = int(welcome.timeBonusPerSecond)
@@ -375,6 +526,7 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
     if isClient():
       var levelIndex, playerCount: uint8
       if decodeLevelStart(data, levelIndex, playerCount):
+        resetClientEntities()
         gs.levelIndex = int(levelIndex)
         gs.playerCount = int(playerCount)
         discard world.loadWorld(int(levelIndex))
@@ -386,7 +538,13 @@ proc handleControl(peer: ptr ENetPeer; data: string) =
       var grid: string
       var width, height: int
       if decodeTerrain(data, grid, width, height):
+        # The host's grid is authoritative: load the same cave for its
+        # geometry (worldW/worldH, spawns) and then replace the dynamic
+        # entities with the host's from the snapshots that follow.
         discard world.applyTerrainGrid(grid, width, height)
+        world.clearDynamicEntities()
+        resetClientEntities()
+        creatures.clearCreatures()
         gs.hudDirty = true
   of nmEvent:
     if isClient():
@@ -406,12 +564,7 @@ proc handleState(peer: ptr ENetPeer; data: string) =
   if msgKind(data) != nmState:
     return
   var state: NetState
-  let decoded = decodeState(data, state)
-  if netDiag:
-    echo "NETDIAG handleState decoded=", decoded, " tick=", state.tick,
-         " lastStateTick=", session.lastStateTick,
-         " heroes=", state.heroes.len
-  if decoded:
+  if decodeState(data, state):
     session.lastSnapshotSize = data.len
     if state.tick >= session.lastStateTick:
       applyState(state)
@@ -439,9 +592,6 @@ proc pollEvents*(deltaTime: float32) =
   session.connectStarted += deltaTime
   var event: NetEvent
   while session.host.poll(event, 0):
-    if netDiag:
-      echo "NETDIAG event kind=", event.kind, " chan=", event.channel,
-           " bytes=", event.data.len, " kind=", msgKind(event.data)
     case event.kind
     of eeConnect:
       if isClient():
@@ -451,8 +601,13 @@ proc pollEvents*(deltaTime: float32) =
       elif isHost():
         discard # slot assignment happens on Hello
     of eeReceive:
-      if event.channel == StateChannel:
+      # Route by message kind, not by channel: both directions share the
+      # unreliable channel (client input up, host snapshots down), so the
+      # channel alone cannot tell them apart.
+      if msgKind(event.data) == nmState:
         handleState(event.peer, event.data)
+      elif msgKind(event.data) == nmInput:
+        handleInput(event.peer, event.data)
       else:
         handleControl(event.peer, event.data)
     of eeDisconnect:
@@ -486,6 +641,9 @@ proc broadcastState*(s: NetState) =
     return
   let data = encodeState(s)
   session.lastSnapshotSize = data.len
+  forgetDeadIds(boulderIds)
+  forgetDeadIds(gemIds)
+  forgetDeadIds(creatureIds)
   if netDiag and session.tick mod 60 == 0:
     echo "NETDIAG host tick=", session.tick, " bytes=", data.len,
          " peers=", session.peers.len, " heroes=", s.heroes.len,
@@ -512,12 +670,6 @@ proc clientFlush*() =
   ## Client: pushes queued packets out.
   if session.host != nil:
     session.host.flush()
-
-proc hostTickInput*(deltaTime: float32; tick: uint32) =
-  ## Host: samples the local player's input (slot 0) like any client does
-  ## so the host hero moves through the same path when it has a network
-  ## session; local play is untouched.
-  discard
 
 proc sessionSummary*(): string =
   ## One-line state for the startup test / diagnostics.

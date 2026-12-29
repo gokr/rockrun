@@ -1114,3 +1114,22 @@ proc boulderConfigFor*(kind: uint8): string =
   of 2'u8: "BoulderBig"
   of 3'u8: "BoulderHuge"
   else: "Boulder"
+
+proc clearDynamicEntities*() =
+  ## Drops every *dynamic* entity (boulders, gems, exit) but keeps the
+  ## static terrain. Used by a network client after loading a cave: from
+  ## then on the host's snapshots own the dynamic entities, so the local
+  ## level definition must not leave a duplicate set behind.
+  ##
+  ## destroyObject removes from these very sequences, so iterate copies
+  ## (same reason clearWorld deduplicates through a pass seq).
+  let boulderCopy = boulders
+  boulders.setLen(0)
+  for gameObject in boulderCopy:
+    destroyObject(gameObject)
+  let gemCopy = gems
+  gems.setLen(0)
+  for gameObject in gemCopy:
+    destroyObject(gameObject)
+  destroyObject(exitObject)
+  exitObject = nil

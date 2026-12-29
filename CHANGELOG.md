@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Networked multiplayer** (host-authoritative listen server): run
+  `rockrun --host [PORT]` on one machine and `rockrun --connect
+  HOST[:PORT]` on the others (up to four players). The host owns the
+  simulation (physics, dig/collect, creatures, amoeba, timer); clients
+  send one input line per tick and render the host's snapshots. Built on
+  ENet via the `enetnim` library: reliable channel for control (welcome,
+  terrain grid, events) and an unreliable channel for the per-tick input
+  and state streams. Joining mid-run works (terrain grid resend).
+- `nimble test_net` / `tools/test_net.sh`: a loopback smoke test that
+  starts a host and a client, checks the handshake, that the joining hero
+  appears, and that the client's input actually moves its hero.
+- The startup test (`--startup-test`) now also round-trips every wire
+  message type and completes a real two-host ENet handshake.
+
+### Fixed
+
+- **Pause froze the game logic but not the physics.** ORX treats a
+  `CLOCK_MODIFIER_MULTIPLY` of `0.0` as "modifier disabled", so boulders
+  kept falling while the game said PAUSED. Pause now uses
+  `orxPhysics_EnableSimulation(false)`, which freezes the simulation and
+  still lets the update callback run (rendering, input, HUD).
+
+### Changed
+
+- `src/world.nim`: player slots are index-stable (`ensurePlayerSlot`,
+  `hasPlayerSlot`, `spawnPlayerAt`, `appendPlayer`) so a network player
+  can join slot 3 while the host plays slot 1, plus terrain grid
+  snapshot/apply helpers and boulder size mapping. `config.nims` finds
+  the `enetnim` checkout via `ENETNIM_DIR` (default `~/git/enetnim`).
+
+
+
 ## [1.3.0] - 2026-12-29
 
 Five new caves, the homepage is live, and a batch of control and art fixes.

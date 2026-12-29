@@ -99,6 +99,19 @@ Levels carry four spawn points (`@` for P1 plus `2`/`3`/`4`); each
 player gets their own miner sprite (Finn, Gus, Ruby or Ottoe). The camera centers on the group and
 zooms out (up to 2.5×) to keep everyone on screen.
 
+### Playing over the network
+
+One machine hosts and plays; up to three more join over UDP (ENet):
+
+```
+rockrun --host [PORT]              # listen server (default port 7890), plays slot 1
+rockrun --connect HOST[:PORT]      # joins as the next free slot
+```
+
+The host runs the simulation; clients send their input and render the host's state snapshots, so
+all players share the same cave, quota and timer. Joiners get the cave terrain once and then the
+per-tick snapshots. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) for the protocol and design.
+
 ## Controls
 
 | Action        | Keyboard                        | Controller                |

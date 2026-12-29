@@ -61,7 +61,64 @@ finish. The single-player test stays the primary regression suite.
 - First quota-holder through the exit wins: standings screen, per-player
   score/time bonus, next cave loads.
 - `phModeSelect` gets a mode choice; new phase for race standings.
-- Split-screen is a documented stretch goal; networking is out of scope
-  (the physics step is variable-dt, so lockstep determinism is not
-  available without engine changes; a host-authoritative event/state
-  protocol would be the route).
+- Split-screen is a documented stretch goal.
+
+## Networked multiplayer (host-authoritative, listen server)
+
+Implemented. One machine hosts and plays; up to three more join:
+
+```
+rockrun --host [PORT]              # default port 7890; plays slot 1
+rockrun --connect HOST[:PORT]      # joins as the next free slot
+```
+
+Design (see `src/net.nim`, `src/netproto.nim`):
+
+- **Host-authoritative, no determinism needed.** The host owns the whole
+  simulation - physics, digging, collecting, creatures, amoeba, timer and
+  score. Clients never simulate the cave: they send one input line per
+  tick and render the host's snapshots, so Box2D/LiquidFun never has to
+  reproduce the same result on two machines. A client disables physics
+  (`orxPhysics_EnableSimulation(false)`) so nothing fights the placement.
+- **Wire protocol** (`src/netproto.nim`, pure Nim, no ORX/ENet): a tag
+  byte plus little-endian fields. Positions are int16 fixed point at 1/8
+  world unit. Messages: `Hello`, `Welcome` (assigned slot, cave index,
+  quota/lives/score config), `LevelStart`, `Terrain` (the cell grid,
+  0 empty / 1 sand / 2 brick / 3 steel / 4 amoeba), `Event` (transient
+  UI text), `Input` (seq + direction), `State` (the per-tick snapshot),
+  `Bye`.
+- **Two ENet channels.** Channel 0 is reliable for control (hello,
+  welcome, terrain, events); channel 1 is unreliable for the per-tick
+  input and snapshot streams, so a lost snapshot never blocks a level
+  load. Messages are routed by message kind, not by channel - both
+  directions share the unreliable channel (input up, snapshots down).
+- **Snapshot.** The host packs the whole world every tick: heroes
+  (slot, miner, animation, flags, lives, position, velocity, timers),
+  boulders (stable id, size, position, velocity), gems, creatures, exit,
+  plus score/quota/time/phase/flags. A full cave is a few hundred bytes
+  (Level 1: 430 bytes), well below `NetMaxMessageSize`.
+- **Entity identity.** The host hands out monotonic ids per object
+  (`entityId`, tables pruned as objects die), because a destroyed body's
+  pointer can be reused by the allocator and would otherwise alias a
+  corpse on the client.
+- **Joining mid-run** works: the client gets the cave's terrain grid,
+  then the snapshot stream creates/moves/destroys its dynamic entities.
+- **Player slots are index-stable.** `world.ensurePlayerSlot` /
+  `hasPlayerSlot` / `appendPlayer` keep `players[i]` equal to slot `i`
+  (missing slots are inert placeholders), so a slot-3 join cannot shift
+  the host's own hero.
+- **Pause** uses `orxPhysics_EnableSimulation(false)`; the earlier
+  zero-dt clock modifier was a no-op in ORX and let boulders keep
+  falling. Contacts are also skipped while paused.
+
+Testing: `nimble test_net` (`tools/test_net.sh`) runs a host and a client
+over loopback, checks the handshake, that the joining hero appears and
+that the client's input moves its hero; `--startup-test` additionally
+round-trips every message type and completes a real two-host ENet
+handshake (`net.runNetSelfTest`). `ROCKRUN_NET_DIAG=1` prints snapshot
+and event diagnostics.
+
+Not done yet: prediction/rollback of the local hero (movement currently
+round-trips through the host), interest management, a LAN discovery
+lobby, in-game UI for hosting/joining (the flags are CLI-only), and
+reconnection after a drop (a dropped client is simply marked down).

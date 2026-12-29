@@ -12,6 +12,7 @@ bin           = @["rockrun"]
 
 requires "nim >= 2.2.4"
 requires "norx >= 0.8.1"
+requires "https://github.com/gokr/enetnim"
 
 task check, "Compile-check every Rockrun source file":
   exec "nim check src/rockrun.nim"
@@ -23,6 +24,9 @@ task test, "Run the scripted in-engine startup test suite":
 
 task test_mp, "Run the multiplayer startup test variant":
   exec "nim c -o:rockrun src/rockrun.nim && ./rockrun -c test.ini --startup-test-mp true"
+
+task test_net, "Run the loopback network smoke test (host + client)":
+  exec "nim c -o:rockrun src/rockrun.nim && bash tools/test_net.sh"
 
 task release, "Build a release binary against the optimized ORX library":
   exec "nim c -d:release -o:rockrun src/rockrun.nim"

@@ -44,6 +44,14 @@ from 720p to 4K and ten caves.
 - `src/ui.nim` — HUD text objects and transient centered messages (hidden
   behind the start screen).
 - `src/screenshots.nim` — PNG capture helper.
+- `src/netproto.nim` — the network wire protocol (pure Nim, no ORX/ENet):
+  tagged little-endian messages, int16 fixed-point positions, encode/
+  decode for hello/welcome/terrain/event/input/state/bye.
+- `src/net.nim` — ENet transport + host-authoritative sessions
+  (`--host [PORT]` listen server, `--connect HOST[:PORT]` client). A
+  client never simulates: it sends input and renders snapshots.
+- `tools/test_net.sh` — loopback host+client smoke test (`nimble
+  test_net`).
 - `tools/genassets.py` — deterministic procedural textures (4× density),
   miner strips, creature/amoeba strips, menu art and all synthesized
   sounds (rock thuds, clinks, blasts, beeps); also writes

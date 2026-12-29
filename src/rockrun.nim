@@ -814,7 +814,9 @@ proc sendClientInput() =
   ## Sends this tick's input for the local hero to the host.
   if world.players.len == 0 or net.session.slot >= world.players.len:
     return
-  let direction = movement.inputDirection(world.players[net.session.slot])
+  var direction = movement.inputDirection(world.players[net.session.slot])
+  if net.netDiagWalk:
+    direction = (1.0'f32, 0.0'f32)
   net.captureLocalInput(direction.x, direction.y)
 
 proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
@@ -1483,6 +1485,9 @@ proc init(): orxSTATUS {.cdecl.} =
   elif clientSpec.requested:
     if net.startClient(clientSpec.host, clientSpec.port):
       echo "Net: connecting to ", clientSpec.host, ":", clientSpec.port
+      # A client renders the host's world: local physics must not fight
+      # the snapshot placement.
+      enableSimulation(false)
       enterPhase(phIntro)
     else:
       echo "Net: could not connect: ", net.session.error
