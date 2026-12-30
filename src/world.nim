@@ -384,6 +384,19 @@ proc pendingSpawnCount*(): int =
   ## How many cell objects are queued for next frame (tests / diagnostics).
   pendingSpawns.len
 
+proc growAngle(dx, dy: float32): float32 =
+  ## Rotation that makes the amoeba grow strip sweep in from the parent
+  ## cell (the strip is drawn as "parent on the left", growing towards its
+  ## own +x). ORX rotates clockwise on screen with +y down, so the tangent
+  ## is atan2(dy, dx) in these axes: 0 = grew from the left, half a turn =
+  ## from the right, +halfPi = from above, -halfPi = from below.
+  let halfPi = math.PI.float32 * 0.5'f32
+  if dx > 0.5'f32: 0.0'f32
+  elif dx < -0.5'f32: halfPi * 2.0'f32
+  elif dy > 0.5'f32: halfPi
+  elif dy < -0.5'f32: -halfPi
+  else: 0.0'f32
+
 proc flushPendingSpawns*() =
   ## Creates the objects queued last frame. Call once per frame before
   ## the game logic runs (and after the previous frame's deletions).
@@ -396,28 +409,24 @@ proc flushPendingSpawns*() =
         blocks[cellIndex(spawn.x, spawn.y)] =
           CellBlock(kind: cbAmoeba, obj: slime)
         wallObjects.add(slime)
-        # Growth animates in: a one-shot blob that flows in from the cell
-        # the slime came from. The strip is drawn as "parent on the left",
-        # so the overlay is rotated to the actual growth direction.
-        let fx = objectCreateFromConfig("AmoebaGrowFX")
-        if fx != nil:
-          discard fx.setPosition(newVector(position.fX, position.fY, 0.5'f32))
-          if spawn.parentX >= 0:
-            let dx = (spawn.x - spawn.parentX).float32
-            let dy = (spawn.y - spawn.parentY).float32
-            # Screen coords: +y is down and ORX rotation is clockwise.
-            # Strip grows from its LEFT edge, so 0 = came from the left,
-            # PI/2 = came from above, PI = from the right, -PI/2 = below.
-            let halfPi = math.PI.float32 * 0.5'f32
-            let angle: float32 =
-              if dx > 0.5'f32: 0.0'f32
-              elif dx < -0.5'f32: halfPi * 2.0'f32
-              elif dy > 0.5'f32: -halfPi
-              elif dy < -0.5'f32: halfPi
-              else: 0.0'f32
-            discard fx.setRotation(angle)
-            lastGrowFx = fx
-            lastGrowAngle = angle
+        # The growth animation plays ON THE CELL ITSELF: a blob flows in
+        # from the cell the slime came from (the strip is drawn with the
+        # parent on the left, so the object is rotated to the actual growth
+        # direction), then links to the looping Pulse. An overlay on top of
+        # an already-full slime cell was invisible - the same green square
+        # was drawn straight over the sweep.
+        if spawn.parentX >= 0:
+          let dx = (spawn.x - spawn.parentX).float32
+          let dy = (spawn.y - spawn.parentY).float32
+          # Screen coords: +y is down and ORX rotation is clockwise. The
+          # strip grows from its LEFT edge, so 0 = came from the left,
+          # half a turn = from the right, -halfPi = from above, +halfPi =
+          # from below.
+          let angle = growAngle(dx, dy)
+          discard slime.setRotation(angle)
+          discard slime.setCurrentAnim("Grow".cstring)
+          lastGrowFx = slime
+          lastGrowAngle = angle
     elif spawn.config == "Diamond":
       let gem = objectCreateFromConfig("Diamond")
       if gem != nil:
@@ -524,7 +533,7 @@ proc blastArea*(cx, cy: int; toDiamonds: bool;
       if toDiamonds and not occupied:
         queueCellSpawn(x, y, "Diamond")
 
-proc placeAmoebaCell*(x, y: int; growIn = false): bool =
+proc placeAmoebaCell*(x, y: int): bool =
   ## Turns a cell into a live amoeba: an empty or sand cell only, and
   ## never on top of a boulder, gem or hero.
   if x <= 0 or x >= worldW - 1 or y <= 0 or y >= worldH - 1:
@@ -554,12 +563,6 @@ proc placeAmoebaCell*(x, y: int; growIn = false): bool =
   discard slime.setPosition(cellWorld(x, y))
   blocks[index] = CellBlock(kind: cbAmoeba, obj: slime)
   wallObjects.add(slime)
-  # A freshly grown cell animates in with a one-shot blob overlay.
-  if growIn:
-    let fx = objectCreateFromConfig("AmoebaGrowFX")
-    if fx != nil:
-      let spot = cellWorld(x, y)
-      discard fx.setPosition(newVector(spot.fX, spot.fY, 0.5'f32))
   result = true
 
 proc freeRespawnSpot(index: int): orxVECTOR =
@@ -1314,7 +1317,7 @@ proc setCellGrainMask*(x, y: int; want: uint16) =
     fineGrains.add(sub)
     inc grainCounts[index]
 
-proc applyTerrainCell*(x, y: int; code: uint32) =
+proc applyTerrainCell*(x, y: int; code: uint32; animate = true) =
   ## Makes one structural cell match a network terrain code. Idempotent -
   ## a cell that already has the wanted content is left alone, so applying
   ## a diff twice or re-applying a full grid never churns physics bodies.
@@ -1360,8 +1363,27 @@ proc applyTerrainCell*(x, y: int; code: uint32) =
         blocks[index] = CellBlock(kind: cbSteel, obj: wall)
   of TerrainAmoeba:
     if blocks[index].kind != cbAmoeba:
+      # The diff carries no parent, so infer it: the slime grew out of a
+      # neighbouring amoeba cell. That is enough to play the grow sweep in
+      # the right direction on a client too (without it the client just
+      # popped the cell in, fully grown).
+      var parentX = -1
+      var parentY = -1
+      for dir in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        let nx = x + dir[0]
+        let ny = y + dir[1]
+        if nx >= 0 and nx < worldW and ny >= 0 and ny < worldH and
+            blocks[cellIndex(nx, ny)].kind == cbAmoeba:
+          parentX = nx
+          parentY = ny
+          break
       clearCell(x, y)
-      discard placeAmoebaCell(x, y)
+      if placeAmoebaCell(x, y) and animate and parentX >= 0:
+        let slime = blocks[index].obj
+        if slime != nil:
+          let angle = growAngle((x - parentX).float32, (y - parentY).float32)
+          discard slime.setRotation(angle)
+          discard slime.setCurrentAnim("Grow".cstring)
   else:
     discard
 
@@ -1374,7 +1396,7 @@ proc applyTerrainGrid*(grid: openArray[uint32]; width, height: int): bool =
     return false
   for y in 0 ..< worldH:
     for x in 0 ..< worldW:
-      applyTerrainCell(x, y, grid[cellIndex(x, y)])
+      applyTerrainCell(x, y, grid[cellIndex(x, y)], animate = false)
   result = true
 
 proc netBoulderKind*(gameObject: ptr orxOBJECT): uint8 =

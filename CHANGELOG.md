@@ -73,6 +73,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The amoeba growth sweep was never actually played.** ORX only *creates*
+  the animations reachable from an animation set's `StartAnimList`; `Grow`
+  was not in it, so `setCurrentAnim("Grow")` returned FAILURE and every
+  new slime cell simply popped in. The list is now `Pulse # Grow` (first
+  entry is still the initial animation) and the startup test asserts that
+  `Amoeba` can switch to `Grow` - it fails if the entry is dropped.
+- **The growth sweep came in from the wrong side vertically.** ORX rotates
+  clockwise with +y down, so the rotation that makes the strip sweep in
+  from the parent cell is atan2(dy, dx) in screen axes - the vertical
+  cases were negated. Growth directions now come from one helper
+  (`world.growAngle`).
+- **The client never animated amoeba growth.** The terrain diff carries no
+  parent cell, so a client now infers it from a neighbouring amoeba cell
+  and plays the same sweep (the full grid sent at join does not animate).
 - **The co-op boulder no longer has custom push logic.** The hand-written
   reach/touch heave rule (and `driveCoopBoulders`, `coopPushBlocked`,
   `CoopTouchReach`) is gone: the boulder is just very heavy physics

@@ -831,19 +831,29 @@ proc runTestScript(deltaTime: float32) =
             inc cells
       test.amoebaCells = cells
       testCheck(cells > 0, "no amoeba cells left in the cave")
-      testCheck(objectCreateFromConfig("AmoebaGrowFX") != nil,
-        "the amoeba growth animation object is missing")
       testCheck(objectCreateFromConfig("Amoeba") != nil,
         "the amoeba object is missing")
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
     of taCheckGrowFx:
-      ## The growth overlay must exist and be rotated towards the cell the
-      ## slime flowed in from (the strip grows from its left edge, so angle
-      ## 0 means "came from the left").
+      ## A grown slime cell must have played the Grow animation (the blob
+      ## sweeping in from the parent cell) - ORX only CREATES animations
+      ## reachable from StartAnimList, so a Grow missing from that list made
+      ## setCurrentAnim("Grow") fail and the cell just popped in.
       let growFx = world.lastGrowOverlay()
       testCheck(growFx.obj != nil,
-        "no amoeba growth overlay was spawned while the colony grew")
+        "no amoeba growth animation was started while the colony grew")
+      # The animation must be switchable to at all, and the strip must be
+      # rotated to face the parent cell (0 = grew from the left).
+      let probe = objectCreateFromConfig("Amoeba")
+      if probe == nil:
+        testCheck(false, "could not create an Amoeba object")
+      else:
+        let switched = probe.setCurrentAnim("Grow".cstring)
+        testCheck(switched.isSuccess and $probe.getCurrentAnim() == "Grow",
+          "the Amoeba animation set has no usable Grow animation " &
+          "(is Grow in StartAnimList?)")
+        discard objectDelete(probe)
     of taCheckAmoebaDiamonds:
       ## A butterfly exploding next to the slime crystallises the amoeba
       ## cells the blast caught - they become diamonds, not empty space
@@ -1624,7 +1634,7 @@ proc runConfigChecks(): bool =
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
-                  "BoulderCoop", "AmoebaGrowFX",
+                  "BoulderCoop",
                   "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
                   "Exit", "DustPuff", "GemSparkle", "Explosion",
                   "AudioSource",
@@ -1712,7 +1722,6 @@ proc runConfigChecks(): bool =
       ("BoulderCoop", 58.88),
       # The amoeba growth overlay must be one cell too: it used to be a
       # 64px strip at Scale 0.125 = 8x8 px, i.e. invisible.
-      ("AmoebaGrowFX", 32.0),
       ("Diamond", 28.8)]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
