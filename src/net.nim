@@ -123,6 +123,7 @@ var
   boulderIds: Table[pointer, uint32]
   gemIds: Table[pointer, uint32]
   creatureIds: Table[pointer, uint32]
+  bombIds: Table[pointer, uint32]
 
 # Host-side terrain shadow: the grid the clients were last told about.
 # Compared against the live world each tick; only changed cells are sent.
@@ -183,6 +184,7 @@ var
   clientBoulders: Table[uint32, ptr orxOBJECT]
   clientGems: Table[uint32, ptr orxOBJECT]
   clientCreatures: Table[uint32, ptr orxOBJECT]
+  clientBombs: Table[uint32, ptr orxOBJECT]
 
 proc entityId(table: var Table[pointer, uint32];
               obj: ptr orxOBJECT): uint32 =
@@ -210,6 +212,7 @@ proc resetClientEntities() =
   clientBoulders.clear()
   clientGems.clear()
   clientCreatures.clear()
+  clientBombs.clear()
 
 proc reconcileBoulders(s: NetState) =
   ## Client: create/move/destroy boulders so the local scene matches the
@@ -258,6 +261,35 @@ proc reconcileGems(s: NetState) =
   for id in doomed:
     let obj = clientGems[id]
     clientGems.del(id)
+    world.destroyObject(obj)
+
+proc reconcileBombs(s: NetState) =
+  ## Client: show the bomb pickups lying in the cave and the planted ones
+  ## (the fuse countdown itself is the host's; the client just draws them).
+  var seen = initHashSet[uint32]()
+  for entry in s.bombs:
+    seen.incl(entry.id)
+    var obj = clientBombs.getOrDefault(entry.id, nil)
+    if obj == nil or world.isDestroyed(obj):
+      let config = if entry.state == 1'u8: "Bomb" else: "Bomb Pickup"
+      obj = objectCreateFromConfig(config)
+      if obj == nil:
+        continue
+      clientBombs[entry.id] = obj
+      if entry.state == 0'u8:
+        world.bombsPicked.add(obj)
+    discard obj.setWorldPosition(newVector(
+      dequantise(entry.x), dequantise(entry.y), world.BombZ))
+  var doomed: seq[uint32]
+  for id in clientBombs.keys:
+    if id notin seen:
+      doomed.add(id)
+  for id in doomed:
+    let obj = clientBombs[id]
+    clientBombs.del(id)
+    let idx = world.bombsPicked.find(obj)
+    if idx >= 0:
+      world.bombsPicked.delete(idx)
     world.destroyObject(obj)
 
 proc reconcileCreatures(s: NetState) =
@@ -583,6 +615,7 @@ proc buildState*(tick: uint32): NetState =
       character: uint8(clamp(hero.character, 0, 3)),
       anim: animCode(hero),
       lives: uint8(clamp(hero.lives, 0, 255)),
+      bombs: uint8(clamp(gs.bombs[clamp(hero.index, 0, 3)], 0, 255)),
       x: quantise(position.fX),
       y: quantise(position.fY),
       vx: speed.fX,
@@ -617,6 +650,25 @@ proc buildState*(tick: uint32): NetState =
       id: entityId(gemIds, gem),
       x: quantise(position.fX),
       y: quantise(position.fY)))
+
+  for bomb in world.bombsPicked:
+    if world.isDestroyed(bomb):
+      continue
+    let position = bomb.getWorldPosition()
+    result.bombs.add(NetBomb(
+      id: entityId(bombIds, bomb),
+      x: quantise(position.fX),
+      y: quantise(position.fY),
+      state: 0'u8))
+  for planted in world.plantedBombs:
+    if planted.obj == nil or world.isDestroyed(planted.obj):
+      continue
+    let position = planted.obj.getWorldPosition()
+    result.bombs.add(NetBomb(
+      id: entityId(bombIds, planted.obj),
+      x: quantise(position.fX),
+      y: quantise(position.fY),
+      state: 1'u8))
 
   for creature in creatures.creatures:
     if creature.obj == nil or world.isDestroyed(creature.obj):
@@ -988,6 +1040,8 @@ proc applyState(s: NetState) =
         authoritativeX, authoritativeY, hero.obj.getWorldPosition().fZ))
       discard hero.obj.setSpeed(newVector(netHero.vx, netHero.vy, 0.0'f32))
     hero.lives = int(netHero.lives)
+    if index < 4:
+      gs.bombs[index] = int(netHero.bombs)
     hero.character = int(netHero.character)
     hero.down = (netHero.flags and NetHeroFlagDown) != 0
     hero.invulnTimer = netHero.invulnTimer
@@ -1015,6 +1069,7 @@ proc applyState(s: NetState) =
 
   reconcileBoulders(s)
   reconcileGems(s)
+  reconcileBombs(s)
   reconcileCreatures(s)
   reconcileExit(s)
   if dumpBouldersDeferred:
@@ -1319,6 +1374,7 @@ proc broadcastState*(s: NetState) =
   forgetDeadIds(boulderIds)
   forgetDeadIds(gemIds)
   forgetDeadIds(creatureIds)
+  forgetDeadIds(bombIds)
   if dumpTick != 0 and session.tick == dumpTick:
     dumpGrid("host")
   if netDiag and session.tick mod 60 == 0:

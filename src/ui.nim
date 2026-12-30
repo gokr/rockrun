@@ -116,6 +116,8 @@ proc updateUi*(deltaTime: float32) =
         if hero.down: "OUT"
         elif hero.respawnTimer > 0.0: "!"
         else: $hero.lives
-      discard obj.setTextString(&"P{i + 1} {status}")
+      # bombs in the pocket, when the hero has any
+      let bombs = if i < 4 and gs.bombs[i] > 0: " B" & $gs.bombs[i] else: ""
+      discard obj.setTextString(&"P{i + 1} {status}{bombs}")
     else:
       discard obj.enable(false)

@@ -55,6 +55,9 @@ type
     taCheckRespawn
     taCaptureCoop
     taCheckCoop
+    taGiveBomb
+    taPlantBomb
+    taCheckBomb
     taCaptureCollected
     taScreenshot
     taFinish
@@ -89,6 +92,8 @@ type
     amoebaLeft: int ## live amoeba cells after the colony crystallised
     fireflyHurtHero: bool ## a hero standing in the firefly blast died
     coopX: seq[float32] ## co-op boulder x samples (start, after one, after two)
+    bombState: seq[string] ## bomb test observations
+    bombX*, bombY*: int ## cell the test bomb was planted in
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -150,6 +155,7 @@ const
     TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
     TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
     TestAction(at: 7.5, kind: taCheckAmoeba),
+
     # A butterfly exploding next to the slime crystallises the whole
     # colony into diamonds (classic Boulder Dash rule).
     TestAction(at: 7.6, kind: taSpawnCreature, config: "Butterfly",
@@ -161,10 +167,18 @@ const
                cx: -1, cy: -1),
     TestAction(at: 7.95, kind: taExplodeCreature),
     TestAction(at: 8.05, kind: taCheckFireflyHurts),
-    TestAction(at: 8.0, kind: taScreenshot),
-    TestAction(at: 8.0, kind: taFakeQuota),
-    TestAction(at: 8.0, kind: taTeleport, cx: 35, cy: 19),
-    TestAction(at: 8.0, kind: taMove, dx: 1.0, dy: 0.0, duration: 4.0),
+    TestAction(at: 8.1, kind: taScreenshot),
+    # Bomb: give one, plant it where the hero stands (35,19), step clear so
+    # the blast does not kill the hero, then let the (shortened) fuse burn.
+    # The cave is completed right after, and the fuse stops ticking once we
+    # leave phPlaying - hence the 0.3 s fuse here.
+    TestAction(at: 8.2, kind: taGiveBomb, player: 0),
+    TestAction(at: 8.25, kind: taPlantBomb, player: 0),
+    TestAction(at: 8.3, kind: taTeleport, cx: 20, cy: 2),
+    TestAction(at: 8.7, kind: taCheckBomb),
+    TestAction(at: 8.8, kind: taFakeQuota),
+    TestAction(at: 8.9, kind: taTeleport, cx: 35, cy: 19),
+    TestAction(at: 8.9, kind: taMove, dx: 1.0, dy: 0.0, duration: 4.0),
     TestAction(at: 14.0, kind: taFinish)
   ]
 
@@ -888,6 +902,36 @@ proc runTestScript(deltaTime: float32) =
           test.respawned[action.player] =
             hypot(position.fX - spawnPosition.fX,
                   position.fY - spawnPosition.fY) < 10.0
+    of taGiveBomb:
+      ## Test: put a bomb in the player's pocket (the pickup path is
+      ## covered by the bomb contact itself; this keeps the timing tight).
+      ## The fuse is shortened so the 2.5 s default cannot outlive the
+      ## cave: the scenario reaches the exit ~2 s after planting.
+      gs.bombs[action.player] = 1
+      gs.bombFuse = 0.3'f32
+      test.bombState.add("given")
+    of taPlantBomb:
+      if world.plantBomb(action.player):
+        test.bombState.add("planted")
+        if world.plantedBombs.len > 0:
+          test.bombX = world.plantedBombs[^1].x
+          test.bombY = world.plantedBombs[^1].y
+      else:
+        test.bombState.add("plant-failed")
+    of taCheckBomb:
+      ## After the fuse the bomb must have gone off: destroyed, a hole in
+      ## the terrain around it (blasted brick), and no leftover bomb.
+      testCheck(test.bombState.len >= 2 and test.bombState[1] == "planted",
+        "the bomb was not planted (" & $test.bombState & ")")
+      testCheck(world.plantedBombs.len == 0,
+        "the planted bomb never detonated")
+      # The blast is 5x5: the cell the bomb sat in is empty now (it was
+      # either dirt or open ground; the blast clears whatever was there).
+      testCheck(test.bombX > 0 and
+        world.blockKindAt(test.bombX, test.bombY) == cbNone,
+        "the bomb blast did not clear the cell it was planted in (" &
+        $test.bombX & "," & $test.bombY & " kind=" &
+        $world.blockKindAt(test.bombX, test.bombY) & ")")
     of taCaptureCoop:
       ## Record the co-op boulder's x. Called three times: at the start,
       ## after ONE hero pushed for a while (must be unchanged), and after
@@ -1053,6 +1097,14 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   if not headlessBuild and hasBeenActivated("ToggleFullScreen"):
     toggleFullscreen()
 
+  # Plant a bomb: each player slot has its own key/button.
+  if gs.phase == phPlaying and not headlessBuild:
+    for slot in 0 ..< 4:
+      let action = if slot == 0: "PlantBomb" else: "PlantBombP" & $(slot + 1)
+      if hasBeenActivated(action):
+        if world.plantBomb(slot):
+          gs.hudDirty = true
+
   if not headlessBuild and hasBeenActivated("Restart"):
     if net.isClient():
       ui.showSubMessage("Only the host can restart the cave", 1.2)
@@ -1128,6 +1180,9 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     # Test hook: the host hero walks right (and digs) so the terrain-diff
     # path can be exercised without a human at the keyboard.
     movement.movementOverride[0] = some((1.0'f32, 0.0'f32))
+
+  if gs.phase == phPlaying:
+    world.updateBombs(deltaTime)
 
   if gs.phase != phPaused:
     contacts.processContacts()

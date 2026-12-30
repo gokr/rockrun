@@ -86,6 +86,7 @@ def carve(g, x0, y0, x1, y1):
 
 
 BOULDER_ANY = {'o', 'O', 'Q', 'R', 'C'}
+BOMB = 'B'   # collectible bomb: plant with a fuse, 5x5 blast
 COOP_BOULDER = 'C'   # 8x density: needs two heroes pushing together
 
 
@@ -323,6 +324,12 @@ def level1():
     for i, (bx, by) in enumerate(placed):
         if i % 5 == 3:
             g[by][bx] = 'o'
+    # Two bombs in the open row-19 corridor: pick one up and blow a hole.
+    carve(g, 5, 19, 9, 19)
+    g[19][6] = BOMB
+    g[19][8] = BOMB
+    reserved |= {(x, 19) for x in range(5, 10)}
+
     # Co-op boulder: in its own carved pocket at row 18, cols 21-30 (the
     # whole push lane, so the two heroes stand in the open - dirt is a
     # static physics block and a hero teleported into it cannot move). Dirt

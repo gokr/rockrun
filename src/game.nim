@@ -54,6 +54,10 @@ const
   CameraMaxZoom* = 2.5'f32
   ## Analog stick dead zone.
   Deadzone* = 0.28'f32
+  ## Bomb defaults: a short fuse and a 5x5 blast - the same reach as a
+  ## firefly, but the player decides when and where.
+  BombFuseTime* = 2.5'f32
+  BombRadius* = 2
   ## Sound rate limits in seconds.
   ThudInterval* = 0.10'f32
   ClinkInterval* = 0.07'f32
@@ -97,6 +101,9 @@ type
     runDown*: array[4, bool] ## per-hero out-of-lives state
     joined*: array[4, bool] ## lobby join state (P1 is always joined)
     character*: array[4, int] ## chosen character index per player slot
+    bombs*: array[4, int] ## bombs each player is carrying
+    bombFuse*: float32 ## seconds from planted to boom
+    bombRadius*: int ## blast radius in cells (2 = 5x5)
     thudCount*: int ## impacts that actually triggered LandSound (tests)
     rockRockThudCount*: int ## boulder-on-boulder thuds (tests)
     lastThud*: float32
@@ -124,6 +131,7 @@ proc resetRun*() =
   for i in 0 ..< 4:
     gs.runLives[i] = gs.livesStart
     gs.runDown[i] = false
+    gs.bombs[i] = 0
 
 proc resetCharacters*() =
   ## Default roster: one distinct miner per player slot.

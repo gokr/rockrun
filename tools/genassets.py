@@ -382,6 +382,39 @@ def make_amoeba_grow(seed):
     return strip
 
 
+def make_bomb():
+    """Collectible/plantable bomb: a dark iron ball with a lit fuse.
+    One 256x256 tile (no animation; the planted bomb pulses via FX)."""
+    size = SIZE
+    s = size / float(LEGACY_SIZE)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    cx = size / 2.0
+    cy = size * 0.56
+    r = size * 0.33
+    # Body: near-black with a lighter top-left rim so it reads as a ball.
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(34, 36, 44, 255),
+              outline=(16, 18, 22, 255), width=max(1, int(round(3 * s))))
+    d.ellipse([cx - r * 0.92, cy - r * 0.92, cx - r * 0.30, cy - r * 0.30],
+              fill=(78, 84, 98, 150))
+    # Highlight speck.
+    d.ellipse([cx - r * 0.62, cy - r * 0.66, cx - r * 0.36, cy - r * 0.40],
+              fill=(176, 186, 205, 190))
+    # Cap on top.
+    d.rectangle([cx - r * 0.20, cy - r * 1.14, cx + r * 0.20, cy - r * 0.92],
+                fill=(120, 96, 60, 255))
+    # Fuse: a short curve with a spark at the end.
+    fx = cx + r * 0.55
+    fy = cy - r * 1.25
+    d.line([(cx, cy - r * 1.10), (cx + r * 0.25, cy - r * 1.45),
+            (fx, fy)], fill=(150, 122, 70, 255), width=max(1, int(round(4 * s))))
+    d.ellipse([fx - 6 * s, fy - 6 * s, fx + 6 * s, fy + 6 * s],
+              fill=(255, 214, 90, 255), outline=(255, 140, 40, 255),
+              width=max(1, int(round(2 * s))))
+    img.save(os.path.join(OUT_DIR, "bomb.png"))
+    return img
+
+
 def make_dirt(seed):
     """Organic sand block, full bleed; several pebbles per tile so even
     small 8px blocks read as granular."""
@@ -1023,6 +1056,7 @@ if __name__ == "__main__":
     make_steel()
     make_amoeba(9)
     make_amoeba_grow(9)
+    make_bomb()
     make_menu_art()
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
     # (turns left).

@@ -7,7 +7,7 @@
 ## All per-player state (animation, dig timers) lives on the `Player`
 ## record in world.nim; this module only applies inputs to heroes.
 import options
-import std/[strutils, tables]
+import std/strutils
 import math
 import norx
 import game

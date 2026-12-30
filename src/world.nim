@@ -39,6 +39,14 @@ type
     kind*: CellBlockKind
     obj*: ptr orxOBJECT
 
+  PlantedBomb* = object
+    ## A bomb a player put down: the world object, the cell, who owns it
+    ## and the fuse left. Bombs are the only player-placed hazard.
+    obj*: ptr orxOBJECT
+    x*, y*: int
+    owner*: int ## player slot that planted it
+    fuse*: float32 ## seconds left
+
   Player* = object
     ## One hero: physics object, spawn point and per-player state.
     ## Single-player runs use players[0]; the multiplayer fields
@@ -100,6 +108,8 @@ var
   exitObject*: ptr orxOBJECT
   boulders*: seq[ptr orxOBJECT]
   gems*: seq[ptr orxOBJECT]
+  bombsPicked*: seq[ptr orxOBJECT] ## collectible bombs still lying around
+  plantedBombs*: seq[PlantedBomb]
   dirts*: seq[ptr orxOBJECT]
   playerSpawns*: seq[tuple[x, y: int]]
 
@@ -165,6 +175,7 @@ const
   ## Render Z for entities that must draw above the sand lattice (the big
   ## boulders spill into neighbor cells and would otherwise be covered).
   BoulderZ* = 0.5'f32
+  BombZ* = 0.5'f32
   GemZ* = 0.5'f32
   CreatureZ* = 0.5'f32
   ExitZ* = 0.4'f32
@@ -686,6 +697,103 @@ proc collectGem*(gem: ptr orxOBJECT; collector: ptr orxOBJECT = nil) =
   addScore(gs.diamondScore)
   gs.hudDirty = true
 
+proc collectBomb*(bomb: ptr orxOBJECT; collector: ptr orxOBJECT = nil) =
+  ## Picks up a bomb: it goes into the collector's pocket (or player 0's
+  ## when no hero is given), with a sparkle and the collect sound.
+  if bombsPicked.find(bomb) < 0:
+    return
+  let position = bomb.getWorldPosition()
+  spawnBurst("GemSparkle", position, 3)
+  var collector = collector
+  if collector == nil:
+    collector = playerObj()
+  if collector != nil:
+    playSound(collector, "CollectSound")
+    discard collector.addFX("CollectFlash")
+  let slot = if collector != nil: playerOf(collector) else: 0
+  if slot >= 0 and slot < 4:
+    gs.bombs[slot] += 1
+  destroyObject(bomb)
+  gs.hudDirty = true
+
+proc plantBomb*(slot: int): bool =
+  ## Drops one of the slot's bombs in the hero's own cell. Returns false
+  ## when the hero has none (or is dead). The blast is the same 5x5 as a
+  ## firefly's, but it also hurts heroes - the player chooses when and
+  ## where, so the danger is theirs.
+  if slot < 0 or slot >= 4 or slot >= players.len:
+    return false
+  if gs.bombs[slot] <= 0:
+    return false
+  let hero = players[slot]
+  if hero.obj == nil or hero.down or hero.respawnTimer > 0.0:
+    return false
+  let (cx, cy) = cellOf(hero.obj.getWorldPosition())
+  # One bomb per cell: a second place would be invisible under the first.
+  for planted in plantedBombs:
+    if planted.x == cx and planted.y == cy:
+      return false
+  let position = cellWorld(cx, cy)
+  let bomb = objectCreateFromConfig("Bomb")
+  if bomb == nil:
+    return false
+  discard bomb.setPosition(newVector(position.fX, position.fY, BombZ))
+  plantedBombs.add(PlantedBomb(obj: bomb, x: cx, y: cy, owner: slot,
+                               fuse: gs.bombFuse))
+  dec gs.bombs[slot]
+  gs.hudDirty = true
+  result = true
+
+proc detonateBomb(planted: PlantedBomb) =
+  ## The fuse ran out: 5x5 blast, hurting heroes and shattering boulders -
+  ## the same rules as a firefly, with a bigger bouquet.
+  let position = planted.obj.getWorldPosition()
+  spawnBurst("DustPuff", position, 12)
+  spawnBurst("Explosion", position, 8)
+  let hero = playerObj()
+  if hero != nil:
+    playSound(hero, "ExplodeSound")
+  gs.shake = max(gs.shake, 10.0'f32)
+  discard blastArea(planted.x, planted.y, toDiamonds = false,
+                    radius = gs.bombRadius, hurtHeroes = true)
+  # Heroes and creatures in the blast die; boulders shatter.
+  let radius = gs.bombRadius.float32 * CellSize
+  for h in players:
+    if h.obj == nil or h.down or h.invulnTimer > 0.0:
+      continue
+    let hp = h.obj.getWorldPosition()
+    if abs(hp.fX - position.fX) <= radius and
+        abs(hp.fY - position.fY) <= radius:
+      discard killPlayer(h.index, "Caught in a bomb blast")
+  let snapshot = boulders
+  for boulder in snapshot:
+    if boulder == nil or isDestroyed(boulder):
+      continue
+    let bp = boulder.getWorldPosition()
+    if abs(bp.fX - position.fX) <= radius and
+        abs(bp.fY - position.fY) <= radius:
+      destroyObject(boulder)
+  destroyObject(planted.obj)
+  gs.hudDirty = true
+
+proc updateBombs*(deltaTime: float32) =
+  ## Ages every planted bomb's fuse and detonates the ones that ran out.
+  ## Called once per frame while playing.
+  if plantedBombs.len == 0:
+    return
+  var remaining: seq[PlantedBomb]
+  var boom: seq[PlantedBomb]
+  for planted in plantedBombs:
+    var p = planted
+    p.fuse -= deltaTime
+    if p.fuse <= 0.0'f32:
+      boom.add(p)
+    else:
+      remaining.add(p)
+  plantedBombs = remaining
+  for p in boom:
+    detonateBomb(p)
+
 proc openExit*() =
   if gs.exitOpen or exitObject == nil:
     return
@@ -917,6 +1025,14 @@ proc buildWorld(level: LevelDef): bool =
           echo "Could not create the exit"
           return false
         inc exitCount
+      of 'B':
+        let bomb = objectCreateFromConfig("Bomb Pickup")
+        if bomb == nil or
+            bomb.setPosition(
+              newVector(position.fX, position.fY, BombZ)).isFailure:
+          echo "Could not create a bomb at ", x, ",", y
+          return false
+        bombsPicked.add(bomb)
       of 'f', 'b':
         pendingCreatures.add((config: (if symbol == 'f': "Firefly"
                                        else: "Butterfly"), x: x, y: y))
@@ -956,6 +1072,9 @@ proc loadWorld*(index: int): bool =
   gs.timeLeft = level.timeLimit
   gs.exitOpen = false
   gs.levelCompleted = false
+  # Bomb defaults (the fuse is per-cave state, so a level load resets it).
+  gs.bombFuse = BombFuseTime
+  gs.bombRadius = BombRadius
   gs.hudDirty = true
 
   result = buildWorld(level)
@@ -1011,6 +1130,7 @@ proc validateLevels*(): bool =
             spawnY = y
         of 'E': inc exits
         of 'D': inc gemCount
+        of 'B': discard
         of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'C', 'a': discard
         of 'f', 'b':
           # Creatures must live in open space. A creature inside dirt is

@@ -24,6 +24,7 @@ type
     kPlayer
     kBoulder
     kDiamond
+    kBomb
     kDirt
     kWall
     kExit
@@ -74,6 +75,7 @@ proc kindOf(gameObject: ptr orxOBJECT): ObjKind =
     case name
     of "Player", "Player2", "Player3", "Player4": kPlayer
     of "Diamond": kDiamond
+    of "Bomb Pickup": kBomb
     of "Wall": kWall
     of "Exit": kExit
     else: kOther
@@ -219,6 +221,14 @@ proc processContact(contact: Contact) =
   if pair == {kPlayer, kDirt}:
     digSand(pick(firstKind, secondKind, kDirt, contact.first, contact.second),
             pick(firstKind, secondKind, kPlayer, contact.first, contact.second))
+
+  elif pair == {kPlayer, kBomb}:
+    # A bomb is picked up like a gem but does not count toward the quota.
+    let bombObj = pick(firstKind, secondKind, kBomb,
+                       contact.first, contact.second)
+    let heroObj = pick(firstKind, secondKind, kPlayer,
+                       contact.first, contact.second)
+    collectBomb(bombObj, heroObj)
 
   elif pair == {kPlayer, kDiamond}:
     when defined(debugContacts):

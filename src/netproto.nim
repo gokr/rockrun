@@ -13,7 +13,7 @@
 import std/math
 
 const
-  NetProtocolVersion* = 4'u8
+  NetProtocolVersion* = 5'u8
   ## World units per quantisation step (1/8 unit).
   NetPosScale* = 8.0'f32
 
@@ -37,6 +37,7 @@ type
     anim*: uint8 ## 0 idle, 1 run, 2 dig
     flags*: uint8 ## bit0 down, bit1 invulnerable, bit2 respawning
     lives*: uint8
+    bombs*: uint8 ## bombs in this player's pocket
     x*, y*: int16 ## quantised position
     respawnTimer*, invulnTimer*: float32
     vx*, vy*: float32
@@ -56,6 +57,12 @@ type
     id*: uint32
     x*, y*: int16
 
+  NetBomb* = object
+    id*: uint32
+    x*, y*: int16
+    ## 0 = a pickup lying in the cave, 1 = planted with a live fuse
+    state*: uint8
+
   NetCreature* = object
     id*: uint32
     kind*: uint8 ## 0 firefly, 1 butterfly
@@ -73,6 +80,7 @@ type
     heroes*: seq[NetHero]
     boulders*: seq[NetBoulder]
     gems*: seq[NetGem]
+    bombs*: seq[NetBomb]
     creatures*: seq[NetCreature]
     exitPresent*: bool
     exitX*, exitY*: int16
@@ -386,6 +394,7 @@ proc encodeState*(s: NetState): string =
     w.putU8(hero.anim)
     w.putU8(hero.flags)
     w.putU8(hero.lives)
+    w.putU8(hero.bombs)
     w.putI16(hero.x)
     w.putI16(hero.y)
     w.putF32(hero.vx)
@@ -400,6 +409,12 @@ proc encodeState*(s: NetState): string =
     w.putI16(boulder.x)
     w.putI16(boulder.y)
     w.putU16(boulder.angle)
+  w.putU16(uint16(s.bombs.len))
+  for bomb in s.bombs:
+    w.putU32(bomb.id)
+    w.putI16(bomb.x)
+    w.putI16(bomb.y)
+    w.putU8(bomb.state)
   w.putU16(uint16(s.gems.len))
   for gem in s.gems:
     w.putU32(gem.id)
@@ -436,6 +451,7 @@ proc decodeState*(data: string; s: var NetState): bool =
     hero.anim = r.getU8(ok)
     hero.flags = r.getU8(ok)
     hero.lives = r.getU8(ok)
+    hero.bombs = r.getU8(ok)
     hero.x = r.getI16(ok)
     hero.y = r.getI16(ok)
     hero.vx = r.getF32(ok)
@@ -453,6 +469,14 @@ proc decodeState*(data: string; s: var NetState): bool =
     boulder.y = r.getI16(ok)
     boulder.angle = r.getU16(ok)
     s.boulders.add(boulder)
+  let bombCount = r.getU16(ok).int
+  for _ in 0 ..< bombCount:
+    var bomb: NetBomb
+    bomb.id = r.getU32(ok)
+    bomb.x = r.getI16(ok)
+    bomb.y = r.getI16(ok)
+    bomb.state = r.getU8(ok)
+    s.bombs.add(bomb)
   let gemCount = r.getU16(ok).int
   for _ in 0 ..< gemCount:
     var gem: NetGem

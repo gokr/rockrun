@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Collectible bombs.** Level symbol `B` places a bomb pickup (2 in
+  cave 1). Walking into one puts it in your pocket (the HUD shows `B1`
+  next to your lives). Press the plant key (1/2/3/4, or controller B) to
+  drop it in your cell: a 2.5 s fuse burns down with a pulsing sprite and
+  then it explodes - a 5x5 blast that clears the terrain, shatters
+  boulders and kills heroes and creatures in it, with a fireball,
+  dust storm and screen shake. Bomb counts per player, planted bombs (with
+  their fuse state) replicate over the network; the fuse runs on the host.
 - **Amoeba growth is animated.** A newly grown slime cell spawns a
   one-shot "grow" overlay (`AmoebaGrowFX`, a 4-frame blob that swells from
   a droplet to a full cell) on top of the slime, so the colony spreads
