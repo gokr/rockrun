@@ -86,105 +86,6 @@ proc boulderAhead(player: Player; dx: float32): bool =
       return true
   result = false
 
-const
-  CoopReach* = 140.0'f32
-  ## How far in front of a hero a boulder still counts as "heaving it with
-  ## the others". Four cells: heroes line up one behind the other (they
-  ## collide, so two can never share a cell), so the back hero is 64-96
-  ## units from the rock.
-  CoopTouchReach* = 56.0'f32
-  ## How close a hero has to be to actually lean on the rock. This is the
-  ## ONLY distance at which a lone hero's push is blocked: a hero walking
-  ## up to the boulder must be able to move freely until it touches it
-  ## (blocking at CoopReach froze the hero 4 cells away, which felt like an
-  ## invisible wall).
-  CoopPushSpeed* = 120.0'f32
-  ## Slide speed of a co-op boulder that two heroes are heaving together.
-
-proc coopBoulderAhead(player: Player; dx, dy: float32;
-                     reach = CoopReach): ptr orxOBJECT =
-  ## The co-op boulder this hero is shoving, if any (horizontal pushes
-  ## only: a boulder above is dug/gravity territory, never a push).
-  if abs(dy) > 0.1'f32 or abs(dx) < 0.1'f32:
-    return nil
-  let position = player.obj.getWorldPosition()
-  for boulder in world.boulders:
-    if world.isDestroyed(boulder):
-      continue
-    if objectKind(boulder) != "BoulderCoop":
-      continue
-    let rockPosition = boulder.getWorldPosition()
-    let ahead = (rockPosition.fX - position.fX) * dx
-    if abs(rockPosition.fY - position.fY) < 28.0 and
-        ahead > 12.0 and ahead < reach:
-      return boulder
-  result = nil
-
-type
-  CoopPush* = object
-    boulder*: ptr orxOBJECT
-    dirX*: float32
-
-proc countCoopPushes*(push: CoopPush): int =
-  ## How many heroes are pushing this boulder in this direction.
-  var count = 0
-  for other in world.players:
-    if other.obj == nil or other.down or other.respawnTimer > 0.0:
-      continue
-    let (ox, oy) = inputDirection(other)
-    if abs(oy) > 0.1'f32 or abs(ox) < 0.1'f32:
-      continue
-    if (ox > 0.0) != (push.dirX > 0.0):
-      continue
-    if coopBoulderAhead(other, ox, oy) == push.boulder:
-      inc count
-  result = count
-
-proc coopPushBlocked*(player: Player; dx, dy: float32): bool =
-  ## True when this hero is leaning on a co-op boulder that too few heroes
-  ## are heaving: the push is blocked (the hero just stands there) so a
-  ## lone hero cannot creep the rock along. Only a hero actually TOUCHING
-  ## the rock is blocked - walking up to it is always free.
-  if dx == 0.0'f32:
-    return false
-  let boulder = coopBoulderAhead(player, dx, dy, CoopTouchReach)
-  if boulder == nil:
-    return false
-  result = countCoopPushes(CoopPush(boulder: boulder, dirX: dx)) < 2
-
-proc driveCoopBoulders*() =
-  ## Called once per frame after all heroes moved: a co-op boulder that at
-  ## least two heroes push together slides along; one that fewer shove
-  ## stays exactly put.
-  for boulder in world.boulders:
-    if world.isDestroyed(boulder):
-      continue
-    if objectKind(boulder) != "BoulderCoop":
-      continue
-    var push = CoopPush(boulder: boulder, dirX: 0.0'f32)
-    var bestCount = 0
-    for other in world.players:
-      if other.obj == nil or other.down or other.respawnTimer > 0.0:
-        continue
-      let (ox, oy) = inputDirection(other)
-      let rock = coopBoulderAhead(other, ox, oy)
-      if rock != boulder:
-        continue
-      let n = countCoopPushes(CoopPush(boulder: boulder, dirX: ox))
-      if n > bestCount:
-        bestCount = n
-        push.dirX = ox
-    if bestCount >= 2:
-      let speed = boulder.getSpeed()
-      discard boulder.setSpeed(
-        newVector(push.dirX * CoopPushSpeed, speed.fY, 0.0'f32))
-    else:
-      # Not enough hands: no driven speed. The bodies still touch (the
-      # hero's push is blocked in updatePlayer), so nothing creeps.
-      let speed = boulder.getSpeed()
-      if abs(speed.fX) > 0.01'f32:
-        discard boulder.setSpeed(newVector(0.0'f32, speed.fY, 0.0'f32))
-
 proc playAnim(player: var Player; animName: string) =
   if player.obj != nil and player.currentAnim != animName:
     player.currentAnim = animName
@@ -232,22 +133,6 @@ proc updatePlayer*(player: var Player; deltaTime: float32) =
   let previousSpeed = player.obj.getSpeed()
   var speed = previousSpeed
   speed.fX = dx * PlayerSpeed
-  # Co-op boulder: one hero cannot shove it. Block the push (the hero just
-  # leans on it) unless enough hands are on the rock - this is what keeps a
-  # lone hero from creeping the heavy body forward by leaning on it. Only
-  # at touching distance: from further away the hero walks as normal.
-  if coopPushBlocked(player, dx, dy):
-    speed.fX = 0.0'f32
-    world.dugThisFrame = 0
-    discard player.obj.setSpeed(speed)
-    if player.digAnimTimer > 0.0:
-      player.digAnimTimer -= deltaTime
-    elif player.digAnimTimer <= 0.0:
-      playAnim(player, "Run")
-    if gs.worldClockTime - gs.lastPush >= PushInterval:
-      gs.lastPush = gs.worldClockTime
-      world.playSound(player.obj, "PushSound")
-    return
   # Anti-gravity player: vertical position changes only through input.
   speed.fY = dy * PlayerSpeed
   discard player.obj.setSpeed(speed)

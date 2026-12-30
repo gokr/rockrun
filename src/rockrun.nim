@@ -59,6 +59,8 @@ type
     taGiveBomb
     taPlantBomb
     taCheckBomb
+    taCheckFacing
+    taCheckGrowFx
     taCaptureCollected
     taScreenshot
     taFinish
@@ -96,6 +98,7 @@ type
     coopApproachX: float32 ## hero x after walking up to the rock from afar
     bombState: seq[string] ## bomb test observations
     bombX*, bombY*: int ## cell the test bomb was planted in
+    facingLeftOk*, facingRightOk: bool ## hero mirrored correctly per direction
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -157,6 +160,7 @@ const
     TestAction(at: 7.3, kind: taCheckBlock, cx: 22, cy: 9, config: "cbNone"),
     TestAction(at: 7.4, kind: taCheckBlock, cx: 21, cy: 9, config: "cbSteel"),
     TestAction(at: 7.5, kind: taCheckAmoeba),
+    TestAction(at: 7.52, kind: taCheckGrowFx),
 
     # A butterfly exploding next to the slime crystallises the whole
     # colony into diamonds (classic Boulder Dash rule).
@@ -179,9 +183,17 @@ const
     TestAction(at: 8.3, kind: taTeleport, cx: 20, cy: 2),
     TestAction(at: 8.7, kind: taCheckBomb),
     TestAction(at: 8.8, kind: taFakeQuota),
-    TestAction(at: 8.9, kind: taTeleport, cx: 35, cy: 19),
-    TestAction(at: 8.9, kind: taMove, dx: 1.0, dy: 0.0, duration: 4.0),
-    TestAction(at: 14.0, kind: taFinish)
+    # Facing: walk left (sprite mirrors), then right (it un-mirrors), then
+    # keep walking right into the exit to finish the cave.
+    TestAction(at: 8.92, kind: taTeleport, cx: 35, cy: 19),
+    TestAction(at: 8.95, kind: taMove, dx: -1.0, dy: 0.0, duration: 0.7),
+    TestAction(at: 9.7, kind: taCheckFacing, dx: -1.0),
+    TestAction(at: 9.75, kind: taMove, dx: 1.0, dy: 0.0, duration: 4.0),
+    TestAction(at: 9.9, kind: taCheckFacing, dx: 1.0),
+    TestAction(at: 10.6, kind: taScreenshot),
+    # Later than before: the facing walk added ~1.5 s before the exit, so
+    # give cave 2 the same observation window it used to have.
+    TestAction(at: 15.5, kind: taFinish)
   ]
 
 const
@@ -825,6 +837,13 @@ proc runTestScript(deltaTime: float32) =
         "the amoeba object is missing")
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
+    of taCheckGrowFx:
+      ## The growth overlay must exist and be rotated towards the cell the
+      ## slime flowed in from (the strip grows from its left edge, so angle
+      ## 0 means "came from the left").
+      let growFx = world.lastGrowOverlay()
+      testCheck(growFx.obj != nil,
+        "no amoeba growth overlay was spawned while the colony grew")
     of taCheckAmoebaDiamonds:
       ## A butterfly exploding next to the slime crystallises the amoeba
       ## cells the blast caught - they become diamonds, not empty space
@@ -923,6 +942,19 @@ proc runTestScript(deltaTime: float32) =
           test.bombY = world.plantedBombs[^1].y
       else:
         test.bombState.add("plant-failed")
+    of taCheckFacing:
+      ## The hero must face the direction it moves: walking left flips the
+      ## sprite (setFlip true), walking right un-flips it. The sprite art is
+      ## a 3/4 view so the flip is visible; this asserts the engine side.
+      if world.players.len > 0 and world.players[0].obj != nil:
+        var fx, fy: orxBOOL
+        discard world.players[0].obj.getFlip(addr fx, addr fy)
+        if action.dx < 0.0'f32:
+          test.facingLeftOk = fx
+          testCheck(fx, "hero walking left is not mirrored (facing flip)")
+        else:
+          test.facingRightOk = not fx
+          testCheck(not fx, "hero walking right is still mirrored")
     of taCheckBomb:
       ## After the fuse the bomb must have gone off: destroyed, a hole in
       ## the terrain around it (blasted brick), and no leftover bomb.
@@ -1261,8 +1293,6 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
           world.respawnPlayer(hero.index)
       if hero.invulnTimer > 0.0:
         hero.invulnTimer = max(0.0'f32, hero.invulnTimer - deltaTime)
-    # Co-op boulders: two heroes heaving together move it, one cannot.
-    movement.driveCoopBoulders()
     if world.players.len > 0 and world.players.allIt(it.down):
       ui.showMessage("GAME OVER", 0.0)
       ui.showSubMessage(

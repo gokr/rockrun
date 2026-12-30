@@ -122,7 +122,9 @@ var
   ## (reset by the caller; used to trigger the dig animation).
   digDustFlip = false
   ## Alternates so dust bursts appear on ~50% of dug blocks.
-  pendingSpawns: seq[tuple[x, y: int, config: string]]
+  pendingSpawns: seq[tuple[x, y: int, config: string, parentX, parentY: int]]
+  lastGrowFx: ptr orxOBJECT
+  lastGrowAngle: float32
 
 proc playerObj*(): ptr orxOBJECT =
   ## The first hero's physics object (single-player semantics), nil when
@@ -363,14 +365,20 @@ proc clearNonSandBlock(x, y: int) =
   if gameObject != nil:
     destroyObject(gameObject)
 
-proc queueCellSpawn*(x, y: int; config: string) =
+proc queueCellSpawn*(x, y: int; config: string;
+                     parentX = -1; parentY = -1) =
   ## Queues an object to be created in a cell on the NEXT frame. Used when
   ## a cell's old occupant is destroyed in the same tick: the old body is
   ## only deleted at end of frame (see destroyObject), and spawning the
   ## replacement immediately would leave two bodies overlapping and get
   ## the new object flung away by the solver.
+  ##
+  ## `parentX/parentY` is the cell the slime grew out of, when there is
+  ## one: the growth animation flows in from that side instead of popping
+  ## in from nowhere.
   if pendingSpawns.len < MaxPendingSpawns:
-    pendingSpawns.add((x: x, y: y, config: config))
+    pendingSpawns.add((x: x, y: y, config: config,
+                       parentX: parentX, parentY: parentY))
 
 proc pendingSpawnCount*(): int =
   ## How many cell objects are queued for next frame (tests / diagnostics).
@@ -388,10 +396,28 @@ proc flushPendingSpawns*() =
         blocks[cellIndex(spawn.x, spawn.y)] =
           CellBlock(kind: cbAmoeba, obj: slime)
         wallObjects.add(slime)
-        # Growth animates in: a one-shot grow blob on top of the slime.
+        # Growth animates in: a one-shot blob that flows in from the cell
+        # the slime came from. The strip is drawn as "parent on the left",
+        # so the overlay is rotated to the actual growth direction.
         let fx = objectCreateFromConfig("AmoebaGrowFX")
         if fx != nil:
           discard fx.setPosition(newVector(position.fX, position.fY, 0.5'f32))
+          if spawn.parentX >= 0:
+            let dx = (spawn.x - spawn.parentX).float32
+            let dy = (spawn.y - spawn.parentY).float32
+            # Screen coords: +y is down and ORX rotation is clockwise.
+            # Strip grows from its LEFT edge, so 0 = came from the left,
+            # PI/2 = came from above, PI = from the right, -PI/2 = below.
+            let halfPi = math.PI.float32 * 0.5'f32
+            let angle: float32 =
+              if dx > 0.5'f32: 0.0'f32
+              elif dx < -0.5'f32: halfPi * 2.0'f32
+              elif dy > 0.5'f32: -halfPi
+              elif dy < -0.5'f32: halfPi
+              else: 0.0'f32
+            discard fx.setRotation(angle)
+            lastGrowFx = fx
+            lastGrowAngle = angle
     elif spawn.config == "Diamond":
       let gem = objectCreateFromConfig("Diamond")
       if gem != nil:
@@ -405,6 +431,11 @@ proc flushPendingSpawns*() =
                                               BoulderZ))
         boulders.add(boulder)
   pendingSpawns.setLen(0)
+
+proc lastGrowOverlay*(): tuple[obj: ptr orxOBJECT, angle: float32] =
+  ## The most recent amoeba growth overlay and the angle it was given
+  ## (tests: the flow-in direction must come from the parent cell).
+  (lastGrowFx, lastGrowAngle)
 
 proc clearCell*(x, y: int) =
   ## Removes whatever structurally occupies a cell: a brick/steel/amoeba

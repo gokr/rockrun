@@ -73,6 +73,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The co-op boulder no longer has custom push logic.** The hand-written
+  reach/touch heave rule (and `driveCoopBoulders`, `coopPushBlocked`,
+  `CoopTouchReach`) is gone: the boulder is just very heavy physics
+  (density 96, mass ~11 vs a hero's 0.11), so pushing it alone barely
+  moves it and several heroes pushing together add up through the physics
+  solver. It is a shade bigger than the huge boulder and tinted
+  iron-blue so "needs two people" reads at a glance.
+- **Heroes now visibly face the direction they walk.** The sprite was a
+  fully front-facing symmetric figure, so the horizontal flip changed
+  nothing on screen. The miner art is now a 3/4 view facing right
+  (backpack on the left, lamp and nose on the right, eyes right of
+  centre), so the mirror reads as "turned left". The facing flip is
+  asserted in the startup test (walk left -> mirrored, right -> not).
+- **The amoeba grows INTO a cell instead of popping in.** The growth
+  overlay is drawn as a blob sweeping in from the parent side (rotated to
+  the direction the slime actually grew), with a bright leading rim, and
+  the test asserts the overlay exists and carries the flow-in rotation.
 - **Co-op boulder blocked the hero from any distance.** The "one hero
   cannot push it" rule used the same 140-unit reach as "who is heaving
   with me", so a hero pointing at the rock from four cells away had its

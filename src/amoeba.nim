@@ -180,10 +180,12 @@ proc tick() =
       let ny = cell.y + dir.y
       if growable(nx, ny):
         # Take the cell immediately (so the rest of this sweep sees it as
-        # amoeba) and queue the slime body for next frame.
+        # amoeba) and queue the slime body for next frame, telling it which
+        # cell it grew out of (the growth animation flows in from there).
         world.clearCell(nx, ny)
         world.markAmoebaCell(nx, ny)
-        world.queueCellSpawn(nx, ny, "Amoeba")
+        world.queueCellSpawn(nx, ny, "Amoeba", parentX = cell.x,
+                             parentY = cell.y)
   lastOutcome = asAlive
   couldGrowLast = canGrowNow
   cellCountLast = cells.len

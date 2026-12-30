@@ -345,42 +345,39 @@ def make_amoeba(seed):
 
 
 def make_amoeba_grow(seed):
-    """Amoeba growth pop: a 4-frame 256px strip where the slime itself
-    swells from a small bud to a full cell.
+    """Amoeba growth: the slime flows INTO the cell from the neighbouring
+    cell it grew out of.
 
-    Built from the same slime tile as the looping strip (not a separate
-    blob drawing): the growth has to look like the slime arriving, so it
-    is the slime texture scaled up from a bud. Each frame is the tile
-    scaled by 0.45 -> 1.0 and centred, with a soft bright rim in the early
-    frames so the eye catches it.
+    A 4-frame 256px strip, drawn as if the parent cell is on the LEFT: a
+    blob centred on the left edge sweeps across the tile (radius grows
+    from ~0.3 to ~1.1 of the cell) with a bright leading rim, reaching the
+    far edge on the last frame. The game rotates the overlay to the actual
+    direction the slime came from, so growth reads as the colony spreading
+    cell to cell instead of a square popping into existence.
     """
     size = SIZE
     frames = 4
     slime = Image.open(os.path.join(OUT_DIR, "amoeba.png")).convert("RGBA")
     tile = slime.crop((0, 0, size, size))
     strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
-    scales = [0.45, 0.68, 0.88, 1.0]
+    radii = [0.30, 0.55, 0.80, 1.10]
     for frame in range(frames):
-        sc = scales[frame]
+        r = int(round(size * radii[frame]))
+        # Round mask centred on the LEFT edge midpoint: the blob bulges in
+        # from the parent side and fills the cell on the last frame.
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).ellipse([-r, size // 2 - r, r, size // 2 + r],
+                                     fill=255)
         out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        if sc < 1.0:
-            # Scale the tile about its centre: the slime grows outwards
-            # from the middle of the cell.
-            n = max(1, int(round(size * sc)))
-            small = tile.resize((n, n), Image.BILINEAR)
-            # Round mask so the bud is a blob, not a shrunken square.
-            mask = Image.new("L", (n, n), 0)
-            ImageDraw.Draw(mask).ellipse([0, 0, n - 1, n - 1], fill=255)
-            out.paste(small, ((size - n) // 2, (size - n) // 2), mask)
-        else:
-            out.paste(tile, (0, 0), tile)
-        # Early frames are brighter: a flash that sells the "pop".
+        out.paste(tile, (0, 0), mask)
+        # Bright leading rim so the advancing edge catches the eye.
         if frame < frames - 1:
-            boost = [70, 45, 20, 0][frame]
-            r, g, b, a = out.split()
-            r = r.point(lambda v, k=boost: min(255, v + k))
-            g = g.point(lambda v, k=boost: min(255, v + k + 20))
-            out = Image.merge("RGBA", (r, g, b, a))
+            rim = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(rim)
+            rd.ellipse([-r, size // 2 - r, r, size // 2 + r],
+                       outline=(180, 255, 160, 230),
+                       width=max(3, size // 48))
+            out.alpha_composite(rim)
         strip.paste(out, (frame * size, 0), out)
     strip.save(os.path.join(OUT_DIR, "amoeba_grow.png"))
     return strip
@@ -529,6 +526,19 @@ def miner(slot, action, frame):
         arm = 0
         bob = (frame % 2) * 3
 
+    # A 3/4 view, facing RIGHT: the hero's silhouette has a backpack on the
+    # left, the helmet lamp and the nose on the right, and the eyes are set
+    # to the right of centre. That asymmetry is what makes the horizontal
+    # flip (hero turning left) readable - a fully front-facing sprite
+    # mirrors onto itself and the turn is invisible.
+    # --- backpack (behind the body, on the left) -------------------------
+    pack_rgb = '#6d7686' if metal else '#7a5230'
+    pack_hi = '#8a95a6' if metal else '#a06f42'
+    d.rounded_rectangle(sc(2, 44, 26, 80), radius=int(round(6 * k)),
+                        fill=pack_rgb, outline=ink,
+                        width=max(1, int(round(4 * k))))
+    d.rectangle(sc(8, 48, 20, 52), fill=pack_hi)
+
     # --- body -----------------------------------------------------------
     boot_rgb = '#5f6878' if metal else '#634039'
     glove_rgb = '#a2adbc' if metal else '#ad592d'
@@ -592,7 +602,7 @@ def miner(slot, action, frame):
                    outline=ink, width=max(1, int(round(3 * k))))
 
     # eyes ---------------------------------------------------------------
-    eye_centers = (36, 60)
+    eye_centers = (46, 70)
     for x in eye_centers:
         if metal:
             # glowing cyan robot eyes inside a dark socket ring
@@ -602,7 +612,7 @@ def miner(slot, action, frame):
         elif slot == 2:
             oval((x-6, 39 + bob, x+6, 52 + bob), ink, width=5)
             oval((x-4, 40 + bob, x+3, 46 + bob), 'white', width=1)
-            side = -1 if x < 48 else 1
+            side = -1 if x < 58 else 1
             line([(x + side * 6, 41 + bob), (x + side * 10, 37 + bob)],
                  ink, width=3)
             line([(x + side * 6, 44 + bob), (x + side * 11, 42 + bob)],
@@ -611,24 +621,29 @@ def miner(slot, action, frame):
             oval((x-6, 39 + bob, x+6, 52 + bob), ink, width=5)
             oval((x-4, 40 + bob, x+2, 45 + bob), 'white', width=1)
 
+    # nose: sits to the right of centre so the face points right --------
+    if not metal:
+        oval((76, 46 + bob, 90, 60 + bob), face_rgb, ink, width=4)
+        oval((78, 48 + bob, 86, 54 + bob), '#ffe2c4', width=1)
+
     # mouth / cheeks -----------------------------------------------------
     if slot == 0:
-        d.arc(sc(39, 52 + bob, 57, 63 + bob), 10, 170, fill='white',
+        d.arc(sc(48, 53 + bob, 66, 64 + bob), 10, 170, fill='white',
               width=max(1, int(round(3 * k))))
     elif slot == 2:
         # smiling pink lips + rosy cheeks make Ruby read as a girl
-        oval((42, 54 + bob, 54, 63 + bob), '#e8556e', '#a02238', width=3)
-        oval((26, 50 + bob, 34, 56 + bob), '#ff9aa2', width=1)
-        oval((62, 50 + bob, 70, 56 + bob), '#ff9aa2', width=1)
-        d.arc(sc(43, 55 + bob, 53, 62 + bob), 20, 160, fill='white',
+        oval((50, 55 + bob, 62, 64 + bob), '#e8556e', '#a02238', width=3)
+        oval((34, 51 + bob, 42, 57 + bob), '#ff9aa2', width=1)
+        oval((70, 51 + bob, 78, 57 + bob), '#ff9aa2', width=1)
+        d.arc(sc(51, 56 + bob, 61, 63 + bob), 20, 160, fill='white',
               width=max(1, int(round(2 * k))))
     elif metal:
         # robot speaker grille mouth and small cheek rivets
-        for gx in (42, 48, 54):
+        for gx in (50, 56, 62):
             d.rectangle(sc(gx - 1.5, 56 + bob, gx + 1.5, 63 + bob),
                         fill=ink)
-        oval((22, 52 + bob, 27, 57 + bob), '#7d8b9e', width=2)
-        oval((69, 52 + bob, 74, 57 + bob), '#7d8b9e', width=2)
+        oval((30, 52 + bob, 35, 57 + bob), '#7d8b9e', width=2)
+        oval((76, 52 + bob, 81, 57 + bob), '#7d8b9e', width=2)
 
     # --- helmet ---------------------------------------------------------
     d.pieslice(sc(8, 1 + bob, 88, 65 + bob), 180, 360, fill=shell, outline=ink,
@@ -638,8 +653,8 @@ def miner(slot, action, frame):
     d.rounded_rectangle(sc(3, 25 + bob, 93, 39 + bob),
                         radius=int(round(7 * k)), fill=rim, outline=ink,
                         width=max(1, int(round(4 * k))))
-    oval((33, 3 + bob, 63, 34 + bob), '#fff086', ink)
-    oval((41, 10 + bob, 55, 24 + bob), 'white', width=1)
+    oval((52, 4 + bob, 82, 34 + bob), '#fff086', ink)
+    oval((60, 11 + bob, 74, 25 + bob), 'white', width=1)
     tile = tile.resize((MINER_SIZE, MINER_SIZE), Image.Resampling.LANCZOS)
     return add_pickaxe(tile, frame) if action == 'dig' else tile
 
