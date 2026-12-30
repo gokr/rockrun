@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Amoeba growth is animated.** A newly grown slime cell spawns a
+  one-shot "grow" overlay (`AmoebaGrowFX`, a 4-frame blob that swells from
+  a droplet to a full cell) on top of the slime, so the colony spreads
+  visibly instead of squares popping in. The slime itself keeps its
+  looping pulse.
 - **Co-op boulder** (`BoulderCoop`, level symbol `C`): the size of the
   huge one but 8x the density. One hero cannot move it (the push is
   blocked and the rock stays exactly put); two heroes pushing it the same

@@ -800,6 +800,10 @@ proc runTestScript(deltaTime: float32) =
             inc cells
       test.amoebaCells = cells
       testCheck(cells > 0, "no amoeba cells left in the cave")
+      testCheck(objectCreateFromConfig("AmoebaGrowFX") != nil,
+        "the amoeba growth animation object is missing")
+      testCheck(objectCreateFromConfig("Amoeba") != nil,
+        "the amoeba object is missing")
       testCheck(amoeba.lastOutcome == asAlive,
         fmt"amoeba is not alive ({amoeba.lastOutcome})")
     of taCheckAmoebaDiamonds:
@@ -1516,7 +1520,7 @@ proc runConfigChecks(): bool =
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
-                  "BoulderCoop",
+                  "BoulderCoop", "AmoebaGrowFX",
                   "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
                   "Exit", "DustPuff", "GemSparkle", "Explosion",
                   "AudioSource",

@@ -376,6 +376,10 @@ proc flushPendingSpawns*() =
         blocks[cellIndex(spawn.x, spawn.y)] =
           CellBlock(kind: cbAmoeba, obj: slime)
         wallObjects.add(slime)
+        # Growth animates in: a one-shot grow blob on top of the slime.
+        let fx = objectCreateFromConfig("AmoebaGrowFX")
+        if fx != nil:
+          discard fx.setPosition(newVector(position.fX, position.fY, 0.5'f32))
     elif spawn.config == "Diamond":
       let gem = objectCreateFromConfig("Diamond")
       if gem != nil:
@@ -477,7 +481,7 @@ proc blastArea*(cx, cy: int; toDiamonds: bool;
       if toDiamonds and not occupied:
         queueCellSpawn(x, y, "Diamond")
 
-proc placeAmoebaCell*(x, y: int): bool =
+proc placeAmoebaCell*(x, y: int; growIn = false): bool =
   ## Turns a cell into a live amoeba: an empty or sand cell only, and
   ## never on top of a boulder, gem or hero.
   if x <= 0 or x >= worldW - 1 or y <= 0 or y >= worldH - 1:
@@ -507,6 +511,12 @@ proc placeAmoebaCell*(x, y: int): bool =
   discard slime.setPosition(cellWorld(x, y))
   blocks[index] = CellBlock(kind: cbAmoeba, obj: slime)
   wallObjects.add(slime)
+  # A freshly grown cell animates in with a one-shot blob overlay.
+  if growIn:
+    let fx = objectCreateFromConfig("AmoebaGrowFX")
+    if fx != nil:
+      let spot = cellWorld(x, y)
+      discard fx.setPosition(newVector(spot.fX, spot.fY, 0.5'f32))
   result = true
 
 proc freeRespawnSpot(index: int): orxVECTOR =

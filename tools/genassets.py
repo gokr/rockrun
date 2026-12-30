@@ -341,6 +341,47 @@ def make_amoeba(seed):
     return strip
 
 
+def make_amoeba_grow(seed):
+    """Amoeba growth pop: a 4-frame 64px strip where a slime blob swells
+    from a small droplet to a full cell. amoeba.nim plays this once when a
+    cell is newly taken by the slime, so growth animates instead of a
+    square appearing."""
+    size = LEGACY_SIZE
+    frames = 4
+    strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
+    scales = [0.35, 0.62, 0.88, 1.0]
+    rng = random.Random(seed * 31 + 7)
+    for frame in range(frames):
+        sc = scales[frame]
+        tile = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(tile)
+        # A round blob with a slightly wobbly edge, so it reads organic and
+        # not as a plain circle.
+        pts = []
+        for i in range(20):
+            a = 2 * math.pi * i / 20.0
+            wobble = 1.0 + 0.10 * math.sin(a * 3 + seed) \
+                + 0.06 * math.sin(a * 5 + frame * 1.7)
+            r = (size * 0.44) * sc * wobble
+            pts.append((size / 2 + r * math.cos(a), size / 2 + r * math.sin(a)))
+        d.polygon(pts, fill=(44, 158, 62, 255), outline=(26, 96, 40, 255))
+        # Inner highlight so the blob has a lit side.
+        hr = size * 0.20 * sc
+        d.ellipse([size * 0.34 - hr, size * 0.32 - hr,
+                   size * 0.34 + hr, size * 0.32 + hr],
+                  fill=(120, 214, 108, 150))
+        # A couple of bubbles that appear as it settles.
+        for _ in range(int(2 * sc) + 1):
+            bx = rng.uniform(size * 0.30, size * 0.70)
+            by = rng.uniform(size * 0.30, size * 0.70)
+            br = rng.uniform(2.0, 5.0) * sc
+            d.ellipse([bx - br, by - br, bx + br, by + br],
+                      fill=(180, 245, 170, 170))
+        strip.paste(tile, (frame * size, 0), tile)
+    strip.save(os.path.join(OUT_DIR, "amoeba_grow.png"))
+    return strip
+
+
 def make_dirt(seed):
     """Organic sand block, full bleed; several pebbles per tile so even
     small 8px blocks read as granular."""
@@ -981,6 +1022,7 @@ if __name__ == "__main__":
     make_exit()
     make_steel()
     make_amoeba(9)
+    make_amoeba_grow(9)
     make_menu_art()
     # Fireflies: teal wall-hugger (turns right) and purple butterfly
     # (turns left).
