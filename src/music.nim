@@ -19,6 +19,7 @@ const
 var
   currentSound: ptr orxSOUND
   currentTrack = ""
+  muted = false
 
 proc trackForPhase(): string =
   ## Which track belongs to the current game phase: menu music in the
@@ -33,6 +34,8 @@ proc trackForPhase(): string =
 
 proc playMusic*(config: string): bool =
   ## Switches to `config` if it is not already playing.
+  if muted:
+    return false
   if config == currentTrack and currentSound != nil:
     return true
   if currentSound != nil:
@@ -59,8 +62,18 @@ proc stopMusic*() =
     currentSound = nil
     currentTrack = ""
 
+proc setMuted*(value: bool) =
+  ## --no-sound: stop whatever is playing and never start another track.
+  muted = value
+  if muted:
+    stopMusic()
+
+proc isMuted*(): bool = muted
+
 proc updateMusic*() =
   ## Keeps the playing track in sync with the phase/cave.
+  if muted:
+    return
   let wanted = trackForPhase()
   if wanted != currentTrack:
     discard playMusic(wanted)

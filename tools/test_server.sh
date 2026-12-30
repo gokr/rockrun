@@ -42,7 +42,7 @@ check() {
 
 # A headless server must not need a display at all.
 (cd "$SERVER_DIR" && unset DISPLAY WAYLAND_DISPLAY && \
-  ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --server "$PORT" > "$SRVLOG" 2>&1) &
+  ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --no-sound --server "$PORT" > "$SRVLOG" 2>&1) &
 SRV_PID=$!
 sleep 4
 
@@ -66,7 +66,7 @@ TOKEN=$(grep -a "dedicated server on port $PORT token" "$SRVLOG" | head -1 |
   sed 's/.*token //' | tr -d '\r')
 
 # A wrong token must be refused.
-timeout 8 ./rockrun -c test.ini --connect "127.0.0.1:$PORT" --token ZZZZ \
+timeout 8 ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$PORT" --token ZZZZ \
   > "$BADLOG" 2>&1
 if grep -aq "rejected join with wrong token" "$SRVLOG"; then
   echo "  [OK] wrong token refused"
@@ -77,7 +77,7 @@ fi
 
 # The right token must get in, as slot 0 (the server has no local player).
 ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=300 timeout 14 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$PORT" --token "$TOKEN" \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$PORT" --token "$TOKEN" \
   > "$CLILOG" 2>&1
 grep -aq "client snapshots=" "$CLILOG"; check $? "client with the token received snapshots"
 grep -aq "slot=0" "$CLILOG"; check $? "first client gets slot 0 (no local player on the server)"

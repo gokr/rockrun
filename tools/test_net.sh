@@ -18,20 +18,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The host runs a bit longer than the client so the join happens during play.
-SHOT_TICK=360
-rm -f /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt \
-      /tmp/rockrun-grains-host.txt /tmp/rockrun-grains-client.txt \
-      /tmp/rockrun-boulders-host.txt /tmp/rockrun-boulders-client.txt
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_SPIN=1 \
-  ROCKRUN_NET_DUMP=$SHOT_TICK \
-  ./rockrun -c test.ini --host "$PORT" > "$HOSTLOG" 2>&1 &
-HOST_PID=$!
-sleep 4
-
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_DUMP=$SHOT_TICK timeout 12 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$PORT" > "$CLIENTLOG" 2>&1
-
 fail=0
 check() {
   if [ "$1" -eq 0 ]; then
@@ -41,6 +27,39 @@ check() {
     fail=1
   fi
 }
+
+# The game advances one fixed tick per frame, so on a loaded machine (or
+# slow GPU) it reaches a given tick far later in wall-clock time than on an
+# idle one. Wait for readiness and give the clients generous windows: the
+# old fixed `sleep 4` + tight timeouts made this suite fail under load for
+# no reason at all.
+wait_for_log() { # file pattern attempts
+  local i=0
+  while [ "$i" -lt "${3:-40}" ]; do
+    if grep -aq "$2" "$1" 2>/dev/null; then return 0; fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# Seconds to let a client run a scenario. Generous on purpose.
+CLIENT_RUN=${ROCKRUN_TEST_CLIENT_TIMEOUT:-26}
+
+# The host runs a bit longer than the client so the join happens during play.
+SHOT_TICK=360
+rm -f /tmp/rockrun-grid-host.txt /tmp/rockrun-grid-client.txt \
+      /tmp/rockrun-grains-host.txt /tmp/rockrun-grains-client.txt \
+      /tmp/rockrun-boulders-host.txt /tmp/rockrun-boulders-client.txt
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_SPIN=1 \
+  ROCKRUN_NET_DUMP=$SHOT_TICK \
+  ./rockrun -c test.ini --no-sound --host "$PORT" > "$HOSTLOG" 2>&1 &
+HOST_PID=$!
+wait_for_log "$HOSTLOG" "Net: hosting on port" && sleep 1
+
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ROCKRUN_NET_DUMP=$SHOT_TICK timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$PORT" > "$CLIENTLOG" 2>&1
+
 
 grep -q "Net: hosting on port $PORT" "$HOSTLOG"; check $? "host started"
 grep -q "Net: connecting to 127.0.0.1:$PORT" "$CLIENTLOG"; check $? "client connected"
@@ -151,11 +170,11 @@ CRUSHHOST=$(mktemp)
 CRUSHCLIENT=$(mktemp)
 ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CRUSH=240 ROCKRUN_NET_CRUSH_SLOT=1 \
   ROCKRUN_NET_CRUSH_LIVES=1 \
-  ./rockrun -c test.ini --host "$CRUSH_PORT" > "$CRUSHHOST" 2>&1 &
+  ./rockrun -c test.ini --no-sound --host "$CRUSH_PORT" > "$CRUSHHOST" 2>&1 &
 CRUSH_PID=$!
-sleep 4
-ROCKRUN_NET_DIAG=1 timeout 12 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$CRUSH_PORT" > "$CRUSHCLIENT" 2>&1
+wait_for_log "$CRUSHHOST" "Net: hosting on port" && sleep 1
+ROCKRUN_NET_DIAG=1 timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$CRUSH_PORT" > "$CRUSHCLIENT" 2>&1
 kill "$CRUSH_PID" 2>/dev/null
 # The victim was forced to its last life (ROCKRUN_NET_CRUSH_LIVES=1), so a
 # successful crush leaves it out of lives: "1:nil" in the host diagnostic.
@@ -183,11 +202,11 @@ rm -f "$CRUSHHOST" "$CRUSHCLIENT"
 QUIT_PORT=$((PORT + 2))
 QUITHOST=$(mktemp)
 QUITCLIENT=$(mktemp)
-ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --host "$QUIT_PORT" > "$QUITHOST" 2>&1 &
+ROCKRUN_NET_DIAG=1 ./rockrun -c test.ini --no-sound --host "$QUIT_PORT" > "$QUITHOST" 2>&1 &
 QUIT_PID=$!
-sleep 4
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=150 timeout 16 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$QUIT_PORT" > "$QUITCLIENT" 2>&1
+wait_for_log "$QUITHOST" "Net: hosting on port" && sleep 1
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_QUIT=150 timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$QUIT_PORT" > "$QUITCLIENT" 2>&1
 sleep 2
 if grep -aq "Rockrun stopped" "$QUITCLIENT"; then
   echo "  [OK] client quit cleanly (Bye path)"
@@ -217,11 +236,11 @@ rm -f "$QUITHOST" "$QUITCLIENT"
 KEYPORT=$((PORT + 3))
 KEYHOST=$(mktemp)
 KEYCLIENT=$(mktemp)
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --host "$KEYPORT" > "$KEYHOST" 2>&1 &
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_WALK=1 ./rockrun -c test.ini --no-sound --host "$KEYPORT" > "$KEYHOST" 2>&1 &
 KEY_PID=$!
-sleep 4
-ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CLIENT_KEY=400 timeout 16 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$KEYPORT" > "$KEYCLIENT" 2>&1
+wait_for_log "$KEYHOST" "Net: hosting on port" && sleep 1
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_CLIENT_KEY=400 timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$KEYPORT" > "$KEYCLIENT" 2>&1
 kill "$KEY_PID" 2>/dev/null
 # The client must stay in phase 3 (playing) and keep following the host's
 # terrain after the key press.
@@ -233,13 +252,24 @@ else
   echo "$after" | tail -3
   fail=1
 fi
-# The last sand count on the client must still match the host's last one.
-host_sand=$(grep -a "NETDIAG host" "$KEYHOST" | tail -1 | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
-client_sand=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
-if [ -n "$host_sand" ] && [ -n "$client_sand" ] && [ "$host_sand" = "$client_sand" ]; then
-  echo "  [OK] client terrain still tracks the host after the key (sand=$client_sand)"
+# Terrain must still be in step after the key press: compare the sand and
+# terrain-hash at the SAME tick (both sides print every 60 ticks, but the
+# two runs end at different times, so the last lines are not comparable).
+client_tick=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
+  sed -n 's/.*tick=\([0-9]*\).*/\1/p')
+host_line=$(grep -a "NETDIAG host" "$KEYHOST" |
+  awk -v t="$client_tick" '{ for (i = 1; i <= NF; i++) if ($i == "tick=" t) print; }' | tail -1)
+client_sand=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
+  sed -n 's/.*sand=\([0-9]*\).*/\1/p')
+client_hash=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
+  sed -n 's/.*thash=\([0-9A-F]*\).*/\1/p')
+host_sand=$(echo "$host_line" | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
+host_hash=$(echo "$host_line" | sed -n 's/.*thash=\([0-9A-F]*\).*/\1/p')
+if [ -n "$client_hash" ] && [ -n "$host_hash" ] && \
+    [ "$client_hash" = "$host_hash" ]; then
+  echo "  [OK] client terrain still tracks the host after the key (tick $client_tick, sand=$client_sand)"
 else
-  echo "  [FAIL] client terrain diverged after the key (host=$host_sand client=$client_sand)"
+  echo "  [FAIL] client terrain diverged after the key (tick $client_tick: host sand=$host_sand hash=$host_hash, client sand=$client_sand hash=$client_hash)"
   fail=1
 fi
 rm -f "$KEYHOST" "$KEYCLIENT"
@@ -253,11 +283,11 @@ AMOEBA_PORT=$((PORT + 4))
 AMOEBAHOST=$(mktemp)
 AMOEBACLIENT=$(mktemp)
 ROCKRUN_NET_DIAG=1 ROCKRUN_NET_AMOEBA_GROW=200 ROCKRUN_NET_AMOEBA=240 \
-  ./rockrun -c test.ini --host "$AMOEBA_PORT" > "$AMOEBAHOST" 2>&1 &
+  ./rockrun -c test.ini --no-sound --host "$AMOEBA_PORT" > "$AMOEBAHOST" 2>&1 &
 AMOEBA_PID=$!
-sleep 4
-ROCKRUN_NET_DIAG=1 timeout 16 \
-  ./rockrun -c test.ini --connect "127.0.0.1:$AMOEBA_PORT" > "$AMOEBACLIENT" 2>&1
+wait_for_log "$AMOEBAHOST" "Net: hosting on port" && sleep 1
+ROCKRUN_NET_DIAG=1 timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$AMOEBA_PORT" > "$AMOEBACLIENT" 2>&1
 kill "$AMOEBA_PID" 2>/dev/null
 host_b=$(grep -a "NETDIAG host" "$AMOEBAHOST" | tail -1 | sed -n 's/.*boulders=\([0-9]*\).*/\1/p')
 client_b=$(grep -a "client snapshots=" "$AMOEBACLIENT" | tail -1 | sed -n 's/.*boulders=\([0-9]*\).*/\1/p')
@@ -276,6 +306,32 @@ else
   echo "  [OK] client survived the amoeba conversion (no hang, no exception)"
 fi
 rm -f "$AMOEBAHOST" "$AMOEBACLIENT"
+
+# Client-side prediction must keep the local hero in step with the host
+# even under latency: no hard snaps and a small residual error. With
+# ROCKRUN_NET_LAG the input and snapshot streams are each delayed, so any
+# drift shows up as corrections.
+PRED_PORT=$((PORT + 5))
+PREDHOST=$(mktemp)
+PREDCLIENT=$(mktemp)
+ROCKRUN_NET_WALK=1 ROCKRUN_NET_LAG=6 ./rockrun -c test.ini --no-sound --host "$PRED_PORT" > "$PREDHOST" 2>&1 &
+PRED_PID=$!
+wait_for_log "$PREDHOST" "Net: hosting on port" && sleep 1
+ROCKRUN_NET_DIAG=1 ROCKRUN_NET_LAG=6 timeout $CLIENT_RUN \
+  ./rockrun -c test.ini --no-sound --connect "127.0.0.1:$PRED_PORT" > "$PREDCLIENT" 2>&1
+kill "$PRED_PID" 2>/dev/null
+pred_snap=$(grep -a "client snapshots=" "$PREDCLIENT" | sed -n 's/.*predSnap=\([0-9]*\).*/\1/p' | tail -1)
+pred_err=$(grep -a "client snapshots=" "$PREDCLIENT" | sed -n 's/.*predMaxErr=\([0-9]*\).*/\1/p' | tail -1)
+pred_corr=$(grep -a "client snapshots=" "$PREDCLIENT" | sed -n 's/.*predCorr=\([0-9]*\).*/\1/p' | tail -1)
+if [ -n "$pred_snap" ] && [ "$pred_snap" -eq 0 ] && [ -n "$pred_err" ] && \
+    [ "$pred_err" -lt 16 ]; then
+  echo "  [OK] prediction held under 12-tick latency (snaps=$pred_snap, maxErr=$pred_err, corrections=$pred_corr)"
+else
+  echo "  [FAIL] prediction drifted under latency (snaps=$pred_snap maxErr=$pred_err)"
+  tail -3 "$PREDCLIENT"
+  fail=1
+fi
+rm -f "$PREDHOST" "$PREDCLIENT"
 
 if [ "$fail" -ne 0 ]; then
   echo

@@ -250,7 +250,7 @@ proc processContact(contact: Contact) =
       gs.lastThud = gs.worldClockTime
       gs.thudCount += 1
       spawnBurst("DustPuff", contact.position, 2)
-      discard boulder.addSound("LandSound")
+      world.playSound(boulder, "LandSound")
 
   elif pair == {kPlayer, kCreature}:
     let
@@ -315,7 +315,7 @@ proc processContact(contact: Contact) =
       gs.thudCount += 1
       if rockOnRock:
         gs.rockRockThudCount += 1
-      discard boulder.addSound(boulderImpactSound(boulder))
+      world.playSound(boulder, boulderImpactSound(boulder))
     # A resting boulder beds into refined sand: it slowly eats the grain
     # it rests on, dust and all. Coarse blocks never sink.
     if objectKind(other).startsWith("SandFine"):
@@ -330,7 +330,7 @@ proc processContact(contact: Contact) =
     if impactSpeed(gem) > ClinkMinSpeed and
         gs.worldClockTime - gs.lastClink >= ClinkInterval:
       gs.lastClink = gs.worldClockTime
-      discard gem.addSound("ClinkSound")
+      world.playSound(gem, "ClinkSound")
 
 proc processContacts*() =
   ## Resolve digging and sand contact before testing creature lethality.

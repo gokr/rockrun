@@ -158,6 +158,11 @@ var
   ## Visual correction still to be applied to the local hero:
   ## (predicted - authoritative) at the last reconciliation.
   predictionError*: tuple[x, y: float32]
+  predictAccum: float32
+  ## Fixed-timestep accumulator for the local prediction. A frame can be
+  ## 8 ms or 30 ms; the host simulates at a fixed 60 Hz, so the client must
+  ## integrate the same step length or the two drift apart and every
+  ## snapshot would be a correction.
   ## Diagnostics.
   predictionCorrections*: int
   predictionSnaps*: int
@@ -322,7 +327,7 @@ proc dumpBoulders(who: string) =
              $(wrappedDegrees(boulder.getWorldRotation())) & "\n")
   writeFile("/tmp/rockrun-boulders-" & who & ".txt", text)
 
-proc dumpGrid(who: string) =
+proc dumpGrid(who: string; withBoulders = true) =
   var text = ""
   for code in world.terrainGrid():
     text.add($code & " ")
@@ -335,7 +340,8 @@ proc dumpGrid(who: string) =
   for g in grains:
     gtext.add(g & "\n")
   writeFile("/tmp/rockrun-grains-" & who & ".txt", gtext)
-  dumpBoulders(who)
+  if withBoulders:
+    dumpBoulders(who)
   echo "NETDIAG dump ", who, " cell(1,2) code=",
        world.terrainGrid()[2 * world.worldW + 1],
        " mask=", world.grainMask(1, 2),
@@ -346,15 +352,17 @@ proc dumpGrid(who: string) =
 let netCrushTick* = (block:
   let v = getEnv("ROCKRUN_NET_CRUSH")
   if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
-  ## Test hook: at this host tick drop a boulder onto a player slot so the
-  ## crush rule can be exercised in a networked run (tools/test_net.sh).
-  ## ROCKRUN_NET_CRUSH_SLOT selects the victim (default 1 = the client).
+  ## Test hook: this many ticks AFTER the first client joins, drop a
+  ## boulder onto a player slot so the crush rule can be exercised in a
+  ## networked run (tools/test_net.sh). ROCKRUN_NET_CRUSH_SLOT selects the
+  ## victim (default 1 = the client). Relative, because the host's own
+  ## tick already runs while it waits for players.
 
 proc crushSlot(): int =
   let v = getEnv("ROCKRUN_NET_CRUSH_SLOT", "1")
   try: parseInt(v) except ValueError: 1
 
-proc hostCrushProbe*() =
+proc hostCrushProbe*(): bool =
   ## Drops boulders[0] straight onto the chosen hero and logs what happens.
   ## The victim is pinned (input forced to zero) so an auto-walking test
   ## hero cannot run out from under the dropped boulder. Run it without
@@ -362,9 +370,15 @@ proc hostCrushProbe*() =
   ## dirt above it and the boulder never reaches it.
   let slot = crushSlot()
   if slot >= world.players.len or world.players[slot].obj == nil:
-    return
+    if netDiag:
+      echo "NETDIAG crush: slot ", slot, " not ready (players=",
+           world.players.len, ")"
+    return false
   if world.boulders.len == 0:
-    return
+    return false
+  # The hero must be alive and not invulnerable, or the drop proves nothing.
+  if world.players[slot].down or world.players[slot].invulnTimer > 0.0:
+    return false
   let hero = world.players[slot]
   let hp = hero.obj.getWorldPosition()
   let boulder = world.boulders[0]
@@ -391,6 +405,7 @@ proc hostCrushProbe*() =
        " respawn=", hero.respawnTimer, " down=", hero.down,
        " heroPos=", hp.fX, ",", hp.fY,
        " boulderKind=", objectKind(boulder), " mass=", boulder.getMass()
+  true
 
 let netPredictOn = getEnv("ROCKRUN_NET_NOPREDICT") == ""
   ## Test hook: ROCKRUN_NET_NOPREDICT=1 disables client-side prediction so
@@ -400,13 +415,15 @@ let netAmoebaTick* = (block:
   let v = getEnv("ROCKRUN_NET_AMOEBA")
   if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
   ## Test hook: on the host, force the amoeba "too big" conversion (all
-  ## amoeba cells become boulders) at this tick.
+  ## amoeba cells become boulders) this many ticks after the first client
+  ## joins.
 
 let netAmoebaGrowTick* = (block:
   let v = getEnv("ROCKRUN_NET_AMOEBA_GROW")
   if v == "": 0'u32 else: (try: parseUInt(v).uint32 except ValueError: 0'u32))
-  ## Test hook: on the host, grow the amoeba colony to its limit at this
-  ## tick (it then turns into boulders on the next amoeba tick).
+  ## Test hook: on the host, grow the amoeba colony to its limit this many
+  ## ticks after the first client joins (it then turns into boulders on the
+  ## next amoeba tick).
 
 let netLagTicks* = (block:
   let v = getEnv("ROCKRUN_NET_LAG")
@@ -454,6 +471,13 @@ proc currentTick*(): uint32 {.inline.} =
   ## the tick of the last snapshot it applied.
   if isHost(): session.tick else: session.lastStateTick
 
+var firstPeerTick = 0'u32
+  ## Host tick at which the first client joined (see peerAgeTicks). Test
+  ## hooks that poke the world (the crush probe, the amoeba conversion) are
+  ## timed from here: the host's own tick already runs while it waits for
+  ## players, so an absolute tick raced the client's arrival.
+  ##
+
 var sessionFrames = 0'u32
   ## Frames since the session came up. A frame counter, not the world
   ## tick: a client's currentTick() (lastStateTick) is 0 until the first
@@ -463,6 +487,16 @@ var sessionFrames = 0'u32
 proc sessionAgeFrames*(): uint32 {.inline.} =
   ## Frames since the session started (0 while there is none yet).
   sessionFrames
+
+proc peerAgeTicks*(): uint32 {.inline.} =
+  ## Host: ticks since the first client joined (0 while nobody is in).
+  ## Test hooks time themselves from this, not from the host's absolute
+  ## tick, which already runs while the server waits for players.
+  if session.peers.len == 0:
+    return 0'u32
+  if firstPeerTick == 0'u32:
+    firstPeerTick = max(1'u32, session.tick)
+  session.tick - firstPeerTick
 
 proc stop*() =
   ## Tears the session down and frees the ENet host. Tells the far side
@@ -493,6 +527,7 @@ proc stop*() =
   # teardown - resetting the whole session here used to wipe it.
   let keptError = session.error
   sessionFrames = 0'u32
+  firstPeerTick = 0'u32
   session = NetSession()
   session.error = keptError
   enetShutdown()
@@ -756,7 +791,9 @@ proc startClient*(host: string; port: uint16): bool =
 # Client: apply a received state to the local world (visual only)
 # ---------------------------------------------------------------------------
 
-var dumpPending = false
+var
+  dumpPending = false
+  dumpBouldersDeferred = false
 
 var clientDiagPending = false
   ## Set by applyState; the diagnostic is printed at end of frame, after
@@ -854,6 +891,7 @@ proc reconcileLocalHero(hero: ptr Player; netHero: NetHero;
     # A real disagreement (blocked by a wall, pushed by a boulder, a
     # respawn): trust the host immediately instead of smearing it out.
     inc predictionSnaps
+    predictAccum = 0.0'f32
     discard hero.obj.setWorldPosition(newVector(predictedX, predictedY,
                                                 current.fZ))
     predictionError = (0.0'f32, 0.0'f32)
@@ -896,9 +934,12 @@ proc applyState(s: NetState) =
   session.lastStateTick = s.tick
   inc session.snapshotsReceived
   if dumpTick != 0 and s.tick == dumpTick:
-    # Deferred to end of frame: the terrain diff for this tick may arrive
-    # in the same poll or a later one, and the dump must describe the
-    # world after the diffs were applied.
+    # Dumped at the END of this function (after the entities were placed)
+    # but before any later snapshot of the same frame could overwrite it -
+    # pollEvents drains the whole queue in one frame. Terrain is deferred
+    # further, to end of frame, because the tick's diff may arrive in a
+    # later poll.
+    dumpBouldersDeferred = true
     dumpPending = true
   if netDiag and s.tick mod 60 == 0:
     clientDiagPending = true
@@ -956,7 +997,16 @@ proc applyState(s: NetState) =
       of 1'u8: "Run"
       of 2'u8: "Dig"
       else: "Idle"
-    if hero.currentAnim != wantAnim and not hero.down:
+    # The predicted local hero owns its own Run/Idle animation (predictStep
+    # sets it from the live input, because the snapshot's value is a round
+    # trip old and would make it flicker). The Dig swing is a host-side
+    # event (it depends on what was dug, which the client does not simulate)
+    # so take that from the snapshot.
+    let localPredicted = index == session.slot and netPredictOn
+    let localSwing = localPredicted and wantAnim == "Dig" and
+      not hero.down
+    if (localSwing or not localPredicted) and hero.currentAnim != wantAnim and
+        not hero.down:
       hero.currentAnim = wantAnim
       let fullName =
         (if hero.character <= 0: wantAnim
@@ -967,6 +1017,9 @@ proc applyState(s: NetState) =
   reconcileGems(s)
   reconcileCreatures(s)
   reconcileExit(s)
+  if dumpBouldersDeferred:
+    dumpBouldersDeferred = false
+    dumpBoulders("client")
   gs.hudDirty = true
 
 # ---------------------------------------------------------------------------
@@ -1284,34 +1337,71 @@ proc broadcastState*(s: NetState) =
   flushFx()
 
 proc predictStep(dx, dy: float32; deltaTime: float32) =
-  ## Advance the local hero by one tick of its own input. Deliberately the
-  ## same simple integration movement.nim applies to an unblocked hero
+  ## Advance the local hero by one fixed step of its own input. Deliberately
+  ## the same simple integration movement.nim applies to an unblocked hero
   ## (absolute velocity, no gravity) - the host's physics still decides
-  ## what really happens (walls, boulders, pushes); this is only the
-  ## dead-reckoning that hides the round trip.
+  ## what really happens (boulders, pushes, gems); this is the dead-reckoning
+  ## that hides the round trip.
+  ##
+  ## Two things it must not do: walk into a brick/steel/amoeba cell (the
+  ## host's lattice would stop the hero there and the client would snap a
+  ## round trip later), or step a different length than the host's tick.
   if world.players.len == 0 or session.slot >= world.players.len:
     return
   let hero = addr world.players[session.slot]
   if hero.obj == nil or hero.down or hero.respawnTimer > 0.0:
     return
   if dx == 0.0'f32 and dy == 0.0'f32:
+    predictAccum = 0.0'f32
+    if hero.currentAnim != "Idle":
+      hero.currentAnim = "Idle"
+      let idleName =
+        (if hero.character <= 0: "Idle" else: "IdleP" & $(hero.character + 1))
+      discard hero.obj.setCurrentAnim(idleName.cstring)
     return
-  let position = hero.obj.getWorldPosition()
-  # Same speed movement.nim uses, applied to the step.
-  let stepX = dx * PlayerSpeed * deltaTime
-  let stepY = dy * PlayerSpeed * deltaTime
-  let predictedX = position.fX + stepX
-  let predictedY = position.fY + stepY
-  discard hero.obj.setWorldPosition(newVector(predictedX, predictedY,
-                                              position.fZ))
-  discard hero.obj.setSpeed(newVector(dx * PlayerSpeed, dy * PlayerSpeed,
-                                      0.0'f32))
+  predictAccum += deltaTime
+  const Step = 1.0'f32 / NetTickRate
+  # Cap the catch-up so a long frame cannot teleport the hero.
+  var steps = 0
+  while predictAccum >= Step and steps < 4:
+    predictAccum -= Step
+    inc steps
+    let position = hero.obj.getWorldPosition()
+    let stepX = dx * PlayerSpeed * Step
+    let stepY = dy * PlayerSpeed * Step
+    let targetX = position.fX + stepX
+    let targetY = position.fY + stepY
+    let (cx, cy) = world.cellOf(newVector(targetX, targetY, position.fZ))
+    if world.heroCellBlocked(cx, cy):
+      # A wall: the host would not move the hero either. Do not accumulate
+      # drift into it - stop predicting and let the snapshot confirm.
+      predictAccum = 0.0'f32
+      break
+    discard hero.obj.setWorldPosition(newVector(targetX, targetY,
+                                                position.fZ))
+    discard hero.obj.setSpeed(newVector(dx * PlayerSpeed, dy * PlayerSpeed,
+                                        0.0'f32))
+  # Run/idle animation is driven here as well: the snapshot's animation is
+  # a round trip old, so without this the client's own hero looks frozen
+  # until the host's answer arrives.
+  hero.currentAnim = "Run"
+  let fullName =
+    (if hero.character <= 0: "Run" else: "RunP" & $(hero.character + 1))
+  discard hero.obj.setCurrentAnim(fullName.cstring)
 
 proc captureLocalInput*(dx, dy: float32; deltaTime: float32 = 1.0'f32 / 60.0'f32) =
   ## Client: sends this tick's input to the host (unreliable) and applies it
   ## to the local hero right away so movement never waits for the round
   ## trip. The input is remembered until the host acknowledges it.
+  ##
+  ## Only while the cave is actually being played: sending (and predicting)
+  ## movement during the intro, the countdown, a pause or the level-complete
+  ## screen used to nudge the local hero around while the host's hero stood
+  ## still - a guaranteed snap when play resumed.
   if not isClient() or session.peer == nil or not session.connected:
+    return
+  if gs.phase != phPlaying:
+    predictAccum = 0.0'f32
     return
   inc session.lastInputSeq
   if session.peer.send(encodeInput(session.lastInputSeq, dx, dy),
@@ -1335,7 +1425,7 @@ proc clientFlush*() =
     session.host.flush()
   if dumpPending:
     dumpPending = false
-    dumpGrid("client")
+    dumpGrid("client", withBoulders = false)
   emitClientDiag()
 
 proc sessionSummary*(): string =

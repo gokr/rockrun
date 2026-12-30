@@ -292,6 +292,10 @@ proc runFinalChecksMp() =
 
 var spinHookLogged = false
 
+var crushArmed = true
+var amoebaArmed = true
+var amoebaGrowArmed = true
+
 const headlessBuild* = defined(headless)
   ## Built with -d:headless: links the ORX Dummy display/sound plugins and
   ## runs as a dedicated server (no window, no GL, no audio device).
@@ -369,6 +373,11 @@ proc netServerSpec(): tuple[requested: bool; port: uint16] =
         discard
       return (true, port)
   (false, DefaultNetPort.uint16)
+
+proc noSoundRequested(): bool =
+  ## --no-sound: silence every effect and the music (also handy while
+  ## developing).
+  "--no-sound" in commandLineParams()
 
 proc tokenSpec(): string =
   ## --token XXXX: host a party under a fixed token, or join with it.
@@ -511,7 +520,7 @@ proc startCountdown() =
   ## the initial phase timer is overridden to one beat).
   countdownStep = 3
   ui.showMessage("3", CountdownBeat + 0.1)
-  discard audioObject.addSound("BeepSound")
+  world.playSound(audioObject, "BeepSound")
   enterPhase(phCountdown)
   gs.phaseTimer = CountdownBeat
 
@@ -553,7 +562,7 @@ proc completeLevel() =
   addScore(bonus)
   let hero = world.playerObj()
   if hero != nil:
-    discard hero.addSound("WinSound")
+    world.playSound(hero, "WinSound")
   ui.showMessage("CAVE CLEARED!", CompleteTime)
   ui.showSubMessage(&"TIME BONUS +{bonus}", CompleteTime)
   enterPhase(phComplete)
@@ -1028,17 +1037,27 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
     net.clientFlush()
     return
 
-  if net.netCrushTick != 0 and net.session.tick >= net.netCrushTick:
-    net.hostCrushProbe()
+  # The crash probe and the amoeba hooks wait for the world to be ready:
+  # they used to fire at one exact tick, and if the target hero had not
+  # spawned yet (or was still invulnerable after a respawn) the chance was
+  # gone and the test failed for the wrong reason.
+  if net.netCrushTick != 0 and crushArmed and
+      net.peerAgeTicks() >= net.netCrushTick:
+    if net.hostCrushProbe():
+      crushArmed = false
 
-  if net.netAmoebaTick != 0 and net.session.tick == net.netAmoebaTick:
+  if net.netAmoebaTick != 0 and amoebaArmed and
+      net.peerAgeTicks() >= net.netAmoebaTick:
+    amoebaArmed = false
     # Test hook: force the amoeba to "too big" so its conversion into
     # boulders goes through the network path.
     amoeba.forceTooBig()
     echo "NETDIAG amoeba forced too big at tick ", net.session.tick,
          " boulders=", world.boulders.len
 
-  if net.netAmoebaGrowTick != 0 and net.session.tick == net.netAmoebaGrowTick:
+  if net.netAmoebaGrowTick != 0 and amoebaGrowArmed and
+      net.peerAgeTicks() >= net.netAmoebaGrowTick:
+    amoebaGrowArmed = false
     # Grow the colony until it hits the "too big" limit, like a real run.
     amoeba.forceGrow(500)
     echo "NETDIAG amoeba grown at tick ", net.session.tick,
@@ -1089,10 +1108,10 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
         gs.phaseTimer = CountdownBeat
         # +0.1 keeps the number visible until the next beat replaces it.
         ui.showMessage($countdownStep, CountdownBeat + 0.1)
-        discard audioObject.addSound("BeepSound")
+        world.playSound(audioObject, "BeepSound")
       else:
         ui.showMessage("GO!", 0.8)
-        discard audioObject.addSound("BeepGoSound")
+        world.playSound(audioObject, "BeepGoSound")
         enterPhase(phPlaying)
   of phPlaying:
     gs.timeLeft = max(0.0'f32, gs.timeLeft - deltaTime)
@@ -1741,6 +1760,9 @@ proc init(): orxSTATUS {.cdecl.} =
   let clientSpec = netClientSpec()
   let serverSpec = netServerSpec()
   let token = tokenSpec()
+  if noSoundRequested():
+    world.soundEnabled = false
+    music.setMuted(true)
   # A dedicated server has no local player: load the cave with zero heroes
   # (they are created as clients join) and hold the clock until the first
   # one does, so a party starts on a fresh cave.
@@ -1883,6 +1905,7 @@ Networked multiplayer
 
 Game
   --level N                   start the run on cave N (1-based)
+  --no-sound                  mute all sound effects and the music
 
 Testing
   --startup-test              run the scripted single-player test and exit

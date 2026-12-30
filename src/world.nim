@@ -261,6 +261,18 @@ var burstSink*: proc(config: string; x, y: float32; count: int) {.closure.}
   ## client runs no contacts/creatures code of its own and would otherwise
   ## never see a single puff.
 
+var soundEnabled* = true
+  ## False with --no-sound: every sound effect and the music are skipped.
+  ## The AudioSource object is still created (cheap) so nothing has to cope
+  ## with a nil object; the sound requests simply never happen.
+
+proc playSound*(gameObject: ptr orxOBJECT; config: string) =
+  ## Plays a one-shot sound effect on an object. The single entry point for
+  ## SFX so --no-sound can silence the whole game in one place.
+  if not soundEnabled or gameObject == nil:
+    return
+  discard gameObject.addSound(config)
+
 proc spawnBurstLocal*(configName: string; position: orxVECTOR; count: int) =
   ## Creates the particles without reporting them (used by the client when
   ## it replays a burst from the host).
@@ -295,11 +307,11 @@ proc killPlayer*(index: int; reason: string): bool =
   if hero.lives > 0:
     hero.respawnTimer = DyingTime
     hero.invulnTimer = InvulnTime
-    discard hero.obj.addSound("LoseSound")
+    playSound(hero.obj, "LoseSound")
   else:
     hero.down = true
     gs.runDown[index] = true
-    discard hero.obj.addSound("LoseSound")
+    playSound(hero.obj, "LoseSound")
     destroyObject(hero.obj)
     hero.obj = nil
 
@@ -317,6 +329,18 @@ proc blockKindAt*(x, y: int): CellBlockKind =
   if x < 0 or x >= worldW or y < 0 or y >= worldH:
     return cbSteel
   blocks[cellIndex(x, y)].kind
+
+proc heroCellBlocked*(x, y: int): bool =
+  ## True when a hero cannot enter the cell: brick, steel or amoeba. Sand is
+  ## diggable, and gems/boulders/creatures are movable by physics, so those
+  ## do not block - only the static lattice does.
+  ##
+  ## The client's prediction uses this to avoid walking into a wall the host
+  ## would not let the hero enter (the client has no physics, so without it
+  ## the predicted hero would slide into the wall and snap back a round trip
+  ## later).
+  let kind = blockKindAt(x, y)
+  kind in {cbBrick, cbSteel, cbAmoeba}
 
 proc clearNonSandBlock(x, y: int) =
   ## Removes a brick/steel/amoeba block: destroys its object and marks
@@ -554,7 +578,7 @@ proc destroySmallSand*(gameObject: ptr orxOBJECT;
       dec grainCounts[countIndex]
   if digger != nil and gs.worldClockTime - gs.lastDig >= 0.11'f32:
     gs.lastDig = gs.worldClockTime
-    discard digger.addSound("DigSound")
+    playSound(digger, "DigSound")
   destroyObject(gameObject)
   gs.dirtDug += 1
   dugThisFrame += 1
@@ -645,7 +669,7 @@ proc collectGem*(gem: ptr orxOBJECT; collector: ptr orxOBJECT = nil) =
   if collector == nil:
     collector = playerObj()
   if collector != nil:
-    discard collector.addSound("CollectSound")
+    playSound(collector, "CollectSound")
     discard collector.addFX("CollectFlash")
   destroyObject(gem)
   gs.collected += 1
@@ -659,7 +683,7 @@ proc openExit*() =
   discard exitObject.addFX("ExitOpenFX")
   let hero = playerObj()
   if hero != nil:
-    discard hero.addSound("ExitOpenSound")
+    playSound(hero, "ExitOpenSound")
 
 proc spawnBoulderAt*(cx, cy: int; config = "Boulder"): ptr orxOBJECT =
   ## Spawns an extra boulder (also used by the startup test).

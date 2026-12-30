@@ -210,6 +210,15 @@ Leaving sends `Bye`, so the host frees the slot at once (a host leaving
 tells its clients the session is over); an out-of-lives hero stays in the
 snapshot as a down hero with 0 lives so the client drops its sprite.
 
+Client-side prediction (own hero only): the client applies its input
+immediately with the host's fixed 60 Hz step, skips cells the hero cannot
+enter (brick/steel/amoeba), only predicts while `phPlaying`, and drives its
+own run/idle animation. Each snapshot echoes the last input the host
+applied; the client drops acknowledged inputs, takes the host position as
+truth at that sequence and replays what is still in flight (snap above 24
+units, glide the rest in). Measured under a simulated 12-tick RTT: 0 hard
+snaps, max error ~7 units.
+
 Not done yet: prediction/rollback of the local hero (movement currently
 round-trips through the host), interest management, a LAN discovery
 lobby, in-game UI for hosting/joining (the flags are CLI-only), and

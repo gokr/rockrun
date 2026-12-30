@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--no-sound`: mutes every sound effect and the music (all SFX go through
+  `world.playSound`, so one switch covers the game).
 - **Headless dedicated party server**: `build/server/rockrun --server
   [PORT]` runs one party with no window, no GL and no audio (ORX Dummy
   display/sound plugins). No local player - the first joiner takes slot
@@ -44,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Prediction polish.** The client's predicted hero now steps with the
+  host's fixed 60 Hz timestep (a frame-rate dependent step drifted and
+  got corrected every snapshot), does not walk into brick/steel/amoeba
+  cells, only predicts while the cave is actually being played (it used
+  to nudge the hero during the intro/countdown/pause), and plays its own
+  run/idle animation instead of waiting a round trip for the host's.
 - **Amoeba colonies turning into boulders desynced and hung network
   clients.** The snapshot entity counts (heroes/boulders/gems/creatures)
   were `uint8`; an amoeba colony that grows to its 200-cell limit turns

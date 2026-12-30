@@ -211,7 +211,7 @@ proc explodeCreature*(gameObject: ptr orxOBJECT) =
     world.spawnBurst("DustPuff", position, 18)
     world.spawnBurst("Explosion", position, 10)
     if hero != nil:
-      discard hero.addSound("ExplodeSound")
+      world.playSound(hero, "ExplodeSound")
     gs.shake = max(gs.shake, 14.0'f32)
     discard world.blastArea(cellX, cellY, toDiamonds = false,
                             radius = FireflyBlastRadius, hurtHeroes = true)
@@ -221,7 +221,7 @@ proc explodeCreature*(gameObject: ptr orxOBJECT) =
     # blast reaches the slime, crystallises the whole amoeba colony.
     world.spawnBurst("GemSparkle", position, 8)
     if hero != nil:
-      discard hero.addSound("GlassSound")
+      world.playSound(hero, "GlassSound")
     discard world.blastArea(cellX, cellY, toDiamonds = true, radius = 1)
   world.destroyObject(gameObject)
   gs.hudDirty = true

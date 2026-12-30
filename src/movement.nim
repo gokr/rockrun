@@ -155,4 +155,4 @@ proc updatePlayer*(player: var Player; deltaTime: float32) =
   if dx != 0.0 and abs(previousSpeed.fX) < 60.0 and boulderAhead(player, dx) and
       gs.worldClockTime - gs.lastPush >= PushInterval:
     gs.lastPush = gs.worldClockTime
-    discard player.obj.addSound("PushSound")
+    world.playSound(player.obj, "PushSound")
