@@ -875,11 +875,12 @@ proc buildWorld(level: LevelDef): bool =
         dirts.add(sand)
         sandCells[cellIndex(x, y)].big = sand
         sandCells[cellIndex(x, y)].center = position
-      of 'o', 'O', 'Q', 'R':
+      of 'o', 'O', 'Q', 'R', 'C':
         let configName =
           (if symbol == 'o': "BoulderSmall"
            elif symbol == 'Q': "BoulderBig"
            elif symbol == 'R': "BoulderHuge"
+           elif symbol == 'C': "BoulderCoop"
            else: "Boulder")
         let boulder = objectCreateFromConfig(configName)
         if boulder == nil or
@@ -1000,7 +1001,7 @@ proc validateLevels*(): bool =
             spawnY = y
         of 'E': inc exits
         of 'D': inc gemCount
-        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'a': discard
+        of ' ', '#', 'W', '.', 'o', 'O', 'Q', 'R', 'C', 'a': discard
         of 'f', 'b':
           # Creatures must live in open space. A creature inside dirt is
           # invisible until the player digs it up, and then kills on the
@@ -1220,6 +1221,7 @@ proc netBoulderKind*(gameObject: ptr orxOBJECT): uint8 =
   of "BoulderSmall": 0'u8
   of "BoulderBig": 2'u8
   of "BoulderHuge": 3'u8
+  of "BoulderCoop": 4'u8
   else: 1'u8
 
 proc boulderConfigFor*(kind: uint8): string =
@@ -1228,6 +1230,7 @@ proc boulderConfigFor*(kind: uint8): string =
   of 0'u8: "BoulderSmall"
   of 2'u8: "BoulderBig"
   of 3'u8: "BoulderHuge"
+  of 4'u8: "BoulderCoop"
   else: "Boulder"
 
 proc clearDynamicEntities*() =

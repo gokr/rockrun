@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Co-op boulder** (`BoulderCoop`, level symbol `C`): the size of the
+  huge one but 8x the density. One hero cannot move it (the push is
+  blocked and the rock stays exactly put); two heroes pushing it the same
+  way shove it along at 120 units/s. It appears in cave 1's carved lane
+  (row 18) and is covered by the multiplayer startup test (alone: 0
+  units, together: 20+).
 - `--no-sound`: mutes every sound effect and the music (all SFX go through
   `world.playSound`, so one switch covers the game).
 - **Headless dedicated party server**: `build/server/rockrun --server

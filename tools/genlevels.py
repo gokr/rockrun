@@ -85,7 +85,8 @@ def carve(g, x0, y0, x1, y1):
             g[y][x] = EMPTY
 
 
-BOULDER_ANY = {'o', 'O', 'Q', 'R'}
+BOULDER_ANY = {'o', 'O', 'Q', 'R', 'C'}
+COOP_BOULDER = 'C'   # 8x density: needs two heroes pushing together
 
 
 def supported(g, x, y):
@@ -322,6 +323,24 @@ def level1():
     for i, (bx, by) in enumerate(placed):
         if i % 5 == 3:
             g[by][bx] = 'o'
+    # Co-op boulder: in its own carved pocket at row 18, cols 21-30 (the
+    # whole push lane, so the two heroes stand in the open - dirt is a
+    # static physics block and a hero teleported into it cannot move). Dirt
+    # is a static physics block, so the push lane has to be carved, and it
+    # must not sit in a cavern the startup test patrols or blasts (a
+    # butterfly could not cross it, and a firefly blast destroys boulders).
+    # a fresh pocket in row 18 for the co-op boulder, away from every
+    # cavern the startup test's creatures patrol (those cells are reserved
+    # for blasts and patrols)
+    # A huge boulder (53.76 units across) is wider than one 32-unit cell,
+    # so the lane needs three clear rows - otherwise the rock wedges
+    # between the dirt above and below and nothing moves it.
+    carve(g, 21, 17, 30, 19)
+    # Keep the rock's own support solid (same rule scatter_big uses): the
+    # boulder rests on the dirt at (25,19) and rolls right along the lane.
+    g[19][25] = DIRT
+    g[18][25] = COOP_BOULDER
+    reserved |= {(x, y) for x in range(21, 31) for y in range(17, 20)}
     # gems: corridor one already placed; others in dirt + some in cavern floors
     gbands = [(2, 4, 20, 9), (9, 12, 17, 13), (4, 16, 12, 17), (21, 8, 38, 13), (13, 18, 20, 19)]
     scatter(g, rng, w, h, GEM, 12, reserved, gbands)

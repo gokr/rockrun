@@ -53,6 +53,8 @@ type
     taTeleport
     taKillPlayer
     taCheckRespawn
+    taCaptureCoop
+    taCheckCoop
     taCaptureCollected
     taScreenshot
     taFinish
@@ -86,6 +88,7 @@ type
     amoebaDiamonds: int ## diamonds the butterfly-induced crystallisation made
     amoebaLeft: int ## live amoeba cells after the colony crystallised
     fireflyHurtHero: bool ## a hero standing in the firefly blast died
+    coopX: seq[float32] ## co-op boulder x samples (start, after one, after two)
     collectedBeforeExit: int
     creatureSpawns: seq[orxVECTOR]
     moveUntil: array[4, float32]
@@ -169,21 +172,42 @@ const
   ## Multiplayer variant (--startup-test-mp): two heroes dig, P2 dies and
   ## respawns, P1 completes the cave (coop finish).
   ScenarioMp: seq[TestAction] = @[
-    TestAction(at: 1.0, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
+    # Co-op boulder (level 1, cell (10,13)): one hero alone cannot move
+    # it, two together can. Done first - the scenario finishes the cave at
+    # ~7 s and moves on to level 2, which has no co-op boulder.
+    TestAction(at: 0.6, kind: taCaptureCoop),
+    TestAction(at: 0.7, kind: taTeleport, player: 0, cx: 24, cy: 18),
+    TestAction(at: 0.7, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
+               duration: 1.5),
+    TestAction(at: 2.3, kind: taCaptureCoop),
+    # Second hero lines up BEHIND the first (heroes collide, so they can
+    # never stand in the same cell - exactly how co-op pushing happens).
+    # The first hero keeps pushing too: both hands must be on the rock.
+    TestAction(at: 2.4, kind: taTeleport, player: 1, cx: 23, cy: 18),
+    TestAction(at: 2.4, kind: taMove, player: 1, dx: 1.0, dy: 0.0,
+               duration: 1.5),
+    TestAction(at: 2.4, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
+               duration: 1.5),
+    TestAction(at: 4.0, kind: taCaptureCoop),
+    TestAction(at: 4.1, kind: taCheckCoop),
+    # Back to the spawn pocket for the rest of the scenario.
+    TestAction(at: 4.2, kind: taTeleport, player: 0, cx: 2, cy: 2),
+    TestAction(at: 4.2, kind: taTeleport, player: 1, cx: 4, cy: 2),
+    TestAction(at: 5.0, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
                duration: 3.0),
-    TestAction(at: 1.0, kind: taMove, player: 1, dx: 1.0, dy: 0.0,
+    TestAction(at: 5.0, kind: taMove, player: 1, dx: 1.0, dy: 0.0,
                duration: 3.0),
-    TestAction(at: 1.2, kind: taSpawnGem, player: 1),
-    TestAction(at: 3.0, kind: taCaptureCollected),
-    TestAction(at: 3.5, kind: taScreenshot),
-    TestAction(at: 4.0, kind: taKillPlayer, player: 1),
-    TestAction(at: 6.0, kind: taCheckRespawn, player: 1),
-    TestAction(at: 6.0, kind: taScreenshot),
-    TestAction(at: 6.5, kind: taFakeQuota),
-    TestAction(at: 7.0, kind: taTeleport, player: 0, cx: 35, cy: 19),
-    TestAction(at: 7.0, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
+    TestAction(at: 5.2, kind: taSpawnGem, player: 1),
+    TestAction(at: 7.0, kind: taCaptureCollected),
+    TestAction(at: 7.5, kind: taScreenshot),
+    TestAction(at: 8.0, kind: taKillPlayer, player: 1),
+    TestAction(at: 10.0, kind: taCheckRespawn, player: 1),
+    TestAction(at: 10.0, kind: taScreenshot),
+    TestAction(at: 10.5, kind: taFakeQuota),
+    TestAction(at: 11.0, kind: taTeleport, player: 0, cx: 35, cy: 19),
+    TestAction(at: 11.0, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
                duration: 3.0),
-    TestAction(at: 12.0, kind: taFinish)
+    TestAction(at: 16.0, kind: taFinish)
   ]
 
 var
@@ -860,6 +884,27 @@ proc runTestScript(deltaTime: float32) =
           test.respawned[action.player] =
             hypot(position.fX - spawnPosition.fX,
                   position.fY - spawnPosition.fY) < 10.0
+    of taCaptureCoop:
+      ## Record the co-op boulder's x. Called three times: at the start,
+      ## after ONE hero pushed for a while (must be unchanged), and after
+      ## TWO pushed together (must have moved).
+      for boulder in world.boulders:
+        if not world.isDestroyed(boulder) and
+            objectKind(boulder) == "BoulderCoop":
+          test.coopX.add(boulder.getWorldPosition().fX)
+          echo "COOPSAMPLE x=", boulder.getWorldPosition().fX, " y=",
+               boulder.getWorldPosition().fY, " t=", test.time
+          break
+    of taCheckCoop:
+      testCheck(test.coopX.len >= 3,
+        "co-op boulder samples missing (" & $test.coopX.len & ")")
+      if test.coopX.len >= 3:
+        let one = test.coopX[1] - test.coopX[0]
+        let two = test.coopX[2] - test.coopX[1]
+        testCheck(abs(one) < 6.0'f32,
+          "one hero moved the co-op boulder (" & $one & " units)")
+        testCheck(two > 20.0'f32,
+          "two heroes did not shove the co-op boulder (" & $two & " units)")
     of taCaptureCollected:
       test.collectedMid = gs.collected
     of taScreenshot:
@@ -1138,6 +1183,8 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
           world.respawnPlayer(hero.index)
       if hero.invulnTimer > 0.0:
         hero.invulnTimer = max(0.0'f32, hero.invulnTimer - deltaTime)
+    # Co-op boulders: two heroes heaving together move it, one cannot.
+    movement.driveCoopBoulders()
     if world.players.len > 0 and world.players.allIt(it.down):
       ui.showMessage("GAME OVER", 0.0)
       ui.showSubMessage(
@@ -1469,6 +1516,7 @@ proc runConfigChecks(): bool =
 
   for section in ["Player", "Player2", "Player3", "Player4",
                   "BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
+                  "BoulderCoop",
                   "Diamond", "Sand32", "SandFine", "Wall", "Steel", "Amoeba",
                   "Exit", "DustPuff", "GemSparkle", "Explosion",
                   "AudioSource",
@@ -1553,6 +1601,7 @@ proc runConfigChecks(): bool =
       ("SandFine", 8.0), ("Amoeba", 32.0), ("Exit", 32.0),
       ("Boulder", 32.0), ("BoulderSmall", 23.04),
       ("BoulderBig", 43.52), ("BoulderHuge", 53.76),
+      ("BoulderCoop", 53.76),
       ("Diamond", 28.8)]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:
@@ -1678,17 +1727,25 @@ proc runConfigChecks(): bool =
   # against HoldMass (game.nim). Assert the configured scales/density
   # actually land on the intended side of that threshold: every boulder
   # except the largest must be holdable.
-  for section in ["BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge"]:
+  for section in ["BoulderSmall", "Boulder", "BoulderBig", "BoulderHuge",
+                  "BoulderCoop"]:
     let boulder = objectCreateFromConfig(section)
     if boulder == nil:
       echo "Startup check failed: could not create object ", section
       return false
     let mass = boulder.getMass()
     discard objectDelete(boulder)
-    let holdable = section != "BoulderHuge"
+    let holdable = section notin ["BoulderHuge", "BoulderCoop"]
     if (mass <= HoldMass) != holdable:
       echo "Startup check failed: ", section, " mass ", mass,
            " does not match the hold rule (HoldMass=", HoldMass, ")"
+      return false
+    # The co-op boulder must be far heavier than a hero can shove alone:
+    # the push rule needs two heroes, so its mass has to dwarf a player's
+    # (0.11) by a wide margin.
+    if section == "BoulderCoop" and mass < 10.0'f32:
+      echo "Startup check failed: BoulderCoop mass ", mass,
+           " is too light for a two-hero rule"
       return false
   result = true
 
