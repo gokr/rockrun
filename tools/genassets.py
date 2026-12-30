@@ -301,8 +301,11 @@ def make_amoeba(seed):
         (Image.eval(field2, lambda v: min(255, int(40 + 50 * v / 255.0))),
          Image.eval(field2, lambda v: min(255, int(126 + 66 * v / 255.0))),
          Image.eval(field2, lambda v: min(255, int(54 + 44 * v / 255.0))))), 0.35)
-    brightness = [0.90, 0.98, 1.08, 0.98]
-    bubble_scale = [0.86, 0.95, 1.08, 0.95]
+    # A visible pulse: the brightness swings a lot more than the old
+    # +-8% (at 32 px per cell that read as a still image) and the bubbles
+    # scale with it, so the slime visibly breathes.
+    brightness = [0.72, 1.0, 1.22, 1.0]
+    bubble_scale = [0.70, 0.95, 1.28, 0.95]
     for frame in range(frames):
         # Brightness pulse is applied uniformly so tile boundaries stay
         # mathematically continuous.
@@ -342,77 +345,45 @@ def make_amoeba(seed):
 
 
 def make_amoeba_grow(seed):
-    """Amoeba growth pop: a 4-frame 64px strip where a slime blob swells
-    from a small droplet to a full cell. amoeba.nim plays this once when a
-    cell is newly taken by the slime, so growth animates instead of a
-    square appearing."""
-    size = LEGACY_SIZE
+    """Amoeba growth pop: a 4-frame 256px strip where the slime itself
+    swells from a small bud to a full cell.
+
+    Built from the same slime tile as the looping strip (not a separate
+    blob drawing): the growth has to look like the slime arriving, so it
+    is the slime texture scaled up from a bud. Each frame is the tile
+    scaled by 0.45 -> 1.0 and centred, with a soft bright rim in the early
+    frames so the eye catches it.
+    """
+    size = SIZE
     frames = 4
+    slime = Image.open(os.path.join(OUT_DIR, "amoeba.png")).convert("RGBA")
+    tile = slime.crop((0, 0, size, size))
     strip = Image.new("RGBA", (size * frames, size), (0, 0, 0, 0))
-    scales = [0.35, 0.62, 0.88, 1.0]
-    rng = random.Random(seed * 31 + 7)
+    scales = [0.45, 0.68, 0.88, 1.0]
     for frame in range(frames):
         sc = scales[frame]
-        tile = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        d = ImageDraw.Draw(tile)
-        # A round blob with a slightly wobbly edge, so it reads organic and
-        # not as a plain circle.
-        pts = []
-        for i in range(20):
-            a = 2 * math.pi * i / 20.0
-            wobble = 1.0 + 0.10 * math.sin(a * 3 + seed) \
-                + 0.06 * math.sin(a * 5 + frame * 1.7)
-            r = (size * 0.44) * sc * wobble
-            pts.append((size / 2 + r * math.cos(a), size / 2 + r * math.sin(a)))
-        d.polygon(pts, fill=(44, 158, 62, 255), outline=(26, 96, 40, 255))
-        # Inner highlight so the blob has a lit side.
-        hr = size * 0.20 * sc
-        d.ellipse([size * 0.34 - hr, size * 0.32 - hr,
-                   size * 0.34 + hr, size * 0.32 + hr],
-                  fill=(120, 214, 108, 150))
-        # A couple of bubbles that appear as it settles.
-        for _ in range(int(2 * sc) + 1):
-            bx = rng.uniform(size * 0.30, size * 0.70)
-            by = rng.uniform(size * 0.30, size * 0.70)
-            br = rng.uniform(2.0, 5.0) * sc
-            d.ellipse([bx - br, by - br, bx + br, by + br],
-                      fill=(180, 245, 170, 170))
-        strip.paste(tile, (frame * size, 0), tile)
+        out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        if sc < 1.0:
+            # Scale the tile about its centre: the slime grows outwards
+            # from the middle of the cell.
+            n = max(1, int(round(size * sc)))
+            small = tile.resize((n, n), Image.BILINEAR)
+            # Round mask so the bud is a blob, not a shrunken square.
+            mask = Image.new("L", (n, n), 0)
+            ImageDraw.Draw(mask).ellipse([0, 0, n - 1, n - 1], fill=255)
+            out.paste(small, ((size - n) // 2, (size - n) // 2), mask)
+        else:
+            out.paste(tile, (0, 0), tile)
+        # Early frames are brighter: a flash that sells the "pop".
+        if frame < frames - 1:
+            boost = [70, 45, 20, 0][frame]
+            r, g, b, a = out.split()
+            r = r.point(lambda v, k=boost: min(255, v + k))
+            g = g.point(lambda v, k=boost: min(255, v + k + 20))
+            out = Image.merge("RGBA", (r, g, b, a))
+        strip.paste(out, (frame * size, 0), out)
     strip.save(os.path.join(OUT_DIR, "amoeba_grow.png"))
     return strip
-
-
-def make_bomb():
-    """Collectible/plantable bomb: a dark iron ball with a lit fuse.
-    One 256x256 tile (no animation; the planted bomb pulses via FX)."""
-    size = SIZE
-    s = size / float(LEGACY_SIZE)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cx = size / 2.0
-    cy = size * 0.56
-    r = size * 0.33
-    # Body: near-black with a lighter top-left rim so it reads as a ball.
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(34, 36, 44, 255),
-              outline=(16, 18, 22, 255), width=max(1, int(round(3 * s))))
-    d.ellipse([cx - r * 0.92, cy - r * 0.92, cx - r * 0.30, cy - r * 0.30],
-              fill=(78, 84, 98, 150))
-    # Highlight speck.
-    d.ellipse([cx - r * 0.62, cy - r * 0.66, cx - r * 0.36, cy - r * 0.40],
-              fill=(176, 186, 205, 190))
-    # Cap on top.
-    d.rectangle([cx - r * 0.20, cy - r * 1.14, cx + r * 0.20, cy - r * 0.92],
-                fill=(120, 96, 60, 255))
-    # Fuse: a short curve with a spark at the end.
-    fx = cx + r * 0.55
-    fy = cy - r * 1.25
-    d.line([(cx, cy - r * 1.10), (cx + r * 0.25, cy - r * 1.45),
-            (fx, fy)], fill=(150, 122, 70, 255), width=max(1, int(round(4 * s))))
-    d.ellipse([fx - 6 * s, fy - 6 * s, fx + 6 * s, fy + 6 * s],
-              fill=(255, 214, 90, 255), outline=(255, 140, 40, 255),
-              width=max(1, int(round(2 * s))))
-    img.save(os.path.join(OUT_DIR, "bomb.png"))
-    return img
 
 
 def make_dirt(seed):

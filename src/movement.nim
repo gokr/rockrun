@@ -88,13 +88,21 @@ proc boulderAhead(player: Player; dx: float32): bool =
 
 const
   CoopReach* = 140.0'f32
-  ## How far in front of a hero a boulder counts as "being pushed". Four
-  ## cells: heroes line up one behind the other (they collide, so two can
-  ## never share a cell), so the back hero is 64-96 units from the rock.
+  ## How far in front of a hero a boulder still counts as "heaving it with
+  ## the others". Four cells: heroes line up one behind the other (they
+  ## collide, so two can never share a cell), so the back hero is 64-96
+  ## units from the rock.
+  CoopTouchReach* = 56.0'f32
+  ## How close a hero has to be to actually lean on the rock. This is the
+  ## ONLY distance at which a lone hero's push is blocked: a hero walking
+  ## up to the boulder must be able to move freely until it touches it
+  ## (blocking at CoopReach froze the hero 4 cells away, which felt like an
+  ## invisible wall).
   CoopPushSpeed* = 120.0'f32
   ## Slide speed of a co-op boulder that two heroes are heaving together.
 
-proc coopBoulderAhead(player: Player; dx, dy: float32): ptr orxOBJECT =
+proc coopBoulderAhead(player: Player; dx, dy: float32;
+                     reach = CoopReach): ptr orxOBJECT =
   ## The co-op boulder this hero is shoving, if any (horizontal pushes
   ## only: a boulder above is dug/gravity territory, never a push).
   if abs(dy) > 0.1'f32 or abs(dx) < 0.1'f32:
@@ -108,7 +116,7 @@ proc coopBoulderAhead(player: Player; dx, dy: float32): ptr orxOBJECT =
     let rockPosition = boulder.getWorldPosition()
     let ahead = (rockPosition.fX - position.fX) * dx
     if abs(rockPosition.fY - position.fY) < 28.0 and
-        ahead > 12.0 and ahead < CoopReach:
+        ahead > 12.0 and ahead < reach:
       return boulder
   result = nil
 
@@ -132,14 +140,17 @@ proc countCoopPushes*(push: CoopPush): int =
       inc count
   result = count
 
-proc coopGroupOf*(player: Player; dx, dy: float32): int =
-  ## 0 when the hero is not shoving a co-op boulder, otherwise how many
-  ## heroes (including this one) push it the same way. The boulder only
-  ## moves when that is >= 2 - that is the co-op rule.
-  let boulder = coopBoulderAhead(player, dx, dy)
+proc coopPushBlocked*(player: Player; dx, dy: float32): bool =
+  ## True when this hero is leaning on a co-op boulder that too few heroes
+  ## are heaving: the push is blocked (the hero just stands there) so a
+  ## lone hero cannot creep the rock along. Only a hero actually TOUCHING
+  ## the rock is blocked - walking up to it is always free.
+  if dx == 0.0'f32:
+    return false
+  let boulder = coopBoulderAhead(player, dx, dy, CoopTouchReach)
   if boulder == nil:
-    return 0
-  result = countCoopPushes(CoopPush(boulder: boulder, dirX: dx))
+    return false
+  result = countCoopPushes(CoopPush(boulder: boulder, dirX: dx)) < 2
 
 proc driveCoopBoulders*() =
   ## Called once per frame after all heroes moved: a co-op boulder that at
@@ -223,8 +234,9 @@ proc updatePlayer*(player: var Player; deltaTime: float32) =
   speed.fX = dx * PlayerSpeed
   # Co-op boulder: one hero cannot shove it. Block the push (the hero just
   # leans on it) unless enough hands are on the rock - this is what keeps a
-  # lone hero from creeping the heavy body forward by leaning on it.
-  if dx != 0.0'f32 and coopGroupOf(player, dx, dy) == 1:
+  # lone hero from creeping the heavy body forward by leaning on it. Only
+  # at touching distance: from further away the hero walks as normal.
+  if coopPushBlocked(player, dx, dy):
     speed.fX = 0.0'f32
     world.dugThisFrame = 0
     discard player.obj.setSpeed(speed)

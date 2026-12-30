@@ -55,6 +55,7 @@ type
     taCheckRespawn
     taCaptureCoop
     taCheckCoop
+    taCaptureCoopApproach
     taGiveBomb
     taPlantBomb
     taCheckBomb
@@ -92,6 +93,7 @@ type
     amoebaLeft: int ## live amoeba cells after the colony crystallised
     fireflyHurtHero: bool ## a hero standing in the firefly blast died
     coopX: seq[float32] ## co-op boulder x samples (start, after one, after two)
+    coopApproachX: float32 ## hero x after walking up to the rock from afar
     bombState: seq[string] ## bomb test observations
     bombX*, bombY*: int ## cell the test bomb was planted in
     collectedBeforeExit: int
@@ -190,14 +192,17 @@ const
     # it, two together can. Done first - the scenario finishes the cave at
     # ~7 s and moves on to level 2, which has no co-op boulder.
     TestAction(at: 0.6, kind: taCaptureCoop),
-    TestAction(at: 0.7, kind: taTeleport, player: 0, cx: 24, cy: 18),
+    # Walk up to the rock from three cells away: the hero must close the
+    # distance (the "blocked at any distance" bug froze it far away).
+    TestAction(at: 0.7, kind: taTeleport, player: 0, cx: 21, cy: 18),
     TestAction(at: 0.7, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
                duration: 1.5),
+    TestAction(at: 2.3, kind: taCaptureCoopApproach),
     TestAction(at: 2.3, kind: taCaptureCoop),
     # Second hero lines up BEHIND the first (heroes collide, so they can
     # never stand in the same cell - exactly how co-op pushing happens).
     # The first hero keeps pushing too: both hands must be on the rock.
-    TestAction(at: 2.4, kind: taTeleport, player: 1, cx: 23, cy: 18),
+    TestAction(at: 2.4, kind: taTeleport, player: 1, cx: 22, cy: 18),
     TestAction(at: 2.4, kind: taMove, player: 1, dx: 1.0, dy: 0.0,
                duration: 1.5),
     TestAction(at: 2.4, kind: taMove, player: 0, dx: 1.0, dy: 0.0,
@@ -940,9 +945,17 @@ proc runTestScript(deltaTime: float32) =
         if not world.isDestroyed(boulder) and
             objectKind(boulder) == "BoulderCoop":
           test.coopX.add(boulder.getWorldPosition().fX)
-          echo "COOPSAMPLE x=", boulder.getWorldPosition().fX, " y=",
-               boulder.getWorldPosition().fY, " t=", test.time
           break
+    of taCaptureCoopApproach:
+      ## Record where the hero got to while walking towards the co-op
+      ## boulder from a few cells away. Regression for the "cannot move
+      ## towards it at all" bug: the push block used the 140-unit
+      ## heave-reach instead of the 56-unit touching reach, so the hero was
+      ## frozen four cells before the rock.
+      if action.player < world.players.len and
+          world.players[action.player].obj != nil:
+        test.coopApproachX =
+          world.players[action.player].obj.getWorldPosition().fX
     of taCheckCoop:
       testCheck(test.coopX.len >= 3,
         "co-op boulder samples missing (" & $test.coopX.len & ")")
@@ -953,6 +966,12 @@ proc runTestScript(deltaTime: float32) =
           "one hero moved the co-op boulder (" & $one & " units)")
         testCheck(two > 20.0'f32,
           "two heroes did not shove the co-op boulder (" & $two & " units)")
+      # Walking up to the rock: the hero starts at cell 21 (x ~ 48) and
+      # must close most of the distance to the boulder (its edge is ~120),
+      # i.e. it must not be stopped several cells short of it.
+      testCheck(test.coopApproachX > 95.0'f32,
+        "a hero walking up to the co-op boulder was stopped " &
+        $test.coopApproachX & " units from the left edge (invisible wall)")
     of taCaptureCollected:
       test.collectedMid = gs.collected
     of taScreenshot:
@@ -1660,7 +1679,10 @@ proc runConfigChecks(): bool =
       ("SandFine", 8.0), ("Amoeba", 32.0), ("Exit", 32.0),
       ("Boulder", 32.0), ("BoulderSmall", 23.04),
       ("BoulderBig", 43.52), ("BoulderHuge", 53.76),
-      ("BoulderCoop", 53.76),
+      ("BoulderCoop", 58.88),
+      # The amoeba growth overlay must be one cell too: it used to be a
+      # 64px strip at Scale 0.125 = 8x8 px, i.e. invisible.
+      ("AmoebaGrowFX", 32.0),
       ("Diamond", 28.8)]:
     let testObject = objectCreateFromConfig(section)
     if testObject == nil:

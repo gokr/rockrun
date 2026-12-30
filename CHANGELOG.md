@@ -73,6 +73,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Co-op boulder blocked the hero from any distance.** The "one hero
+  cannot push it" rule used the same 140-unit reach as "who is heaving
+  with me", so a hero pointing at the rock from four cells away had its
+  speed zeroed - an invisible wall. The block now applies only at
+  touching distance (`CoopTouchReach` = 56 units); approaching the rock
+  is free, leaning on it alone is not.
+- **The amoeba growth animation was invisible.** The grow overlay was a
+  64px strip at Scale 0.125 = 8x8 px. It is now a 256px strip (one cell,
+  like the slime) built from the slime texture itself, and it swells from
+  a bright bud to a full cell.
+- **Amoeba pulse was too subtle to see.** The looping pulse varied
+  brightness by only +-8%; it now swings 0.72 -> 1.22 with the bubbles
+  scaling along, so the colony visibly breathes.
+- **The co-op boulder looked like the huge one.** It is now a shade
+  bigger (58.88 vs 53.76 units) and tinted iron-blue, so "needs two
+  people" reads at a glance.
 - **Prediction polish.** The client's predicted hero now steps with the
   host's fixed 60 Hz timestep (a frame-rate dependent step drifted and
   got corrected every snapshot), does not walk into brick/steel/amoeba
