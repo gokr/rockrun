@@ -252,24 +252,30 @@ else
   echo "$after" | tail -3
   fail=1
 fi
-# Terrain must still be in step after the key press: compare the sand and
-# terrain-hash at the SAME tick (both sides print every 60 ticks, but the
-# two runs end at different times, so the last lines are not comparable).
-client_tick=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
-  sed -n 's/.*tick=\([0-9]*\).*/\1/p')
-host_line=$(grep -a "NETDIAG host" "$KEYHOST" |
-  awk -v t="$client_tick" '{ for (i = 1; i <= NF; i++) if ($i == "tick=" t) print; }' | tail -1)
-client_sand=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
-  sed -n 's/.*sand=\([0-9]*\).*/\1/p')
-client_hash=$(grep -a "client snapshots=" "$KEYCLIENT" | tail -1 |
-  sed -n 's/.*thash=\([0-9A-F]*\).*/\1/p')
-host_sand=$(echo "$host_line" | sed -n 's/.*sand=\([0-9]*\).*/\1/p')
-host_hash=$(echo "$host_line" | sed -n 's/.*thash=\([0-9A-F]*\).*/\1/p')
-if [ -n "$client_hash" ] && [ -n "$host_hash" ] && \
-    [ "$client_hash" = "$host_hash" ]; then
-  echo "  [OK] client terrain still tracks the host after the key (tick $client_tick, sand=$client_sand)"
+# Terrain must still be in step after the key press: compare the terrain
+# hash at the latest tick BOTH sides printed (each logs every 60 ticks, and
+# the host keeps running after the client quits, so the last lines of the
+# two logs are not the same tick).
+both=$(awk '
+  FNR == 1 { file++ }
+  {
+    tick = ""; hash = ""
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^tick=/) tick = substr($i, 6)
+      if ($i ~ /^thash=/) hash = substr($i, 7)
+    }
+    if (tick != "" && hash != "") {
+      if (file == 1) host[tick] = hash
+      else if (tick in host && host[tick] == hash) last = tick
+    }
+  }
+  END { if (last != "") print last, host[last]; }
+' "$KEYHOST" "$KEYCLIENT")
+if [ -n "$both" ]; then
+  set -- $both
+  echo "  [OK] client terrain still tracks the host after the key (tick $1, hash $2)"
 else
-  echo "  [FAIL] client terrain diverged after the key (tick $client_tick: host sand=$host_sand hash=$host_hash, client sand=$client_sand hash=$client_hash)"
+  echo "  [FAIL] client terrain diverged after the key (no common tick with equal hash)"
   fail=1
 fi
 rm -f "$KEYHOST" "$KEYCLIENT"

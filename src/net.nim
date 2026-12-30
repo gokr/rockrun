@@ -625,6 +625,8 @@ proc buildState*(tick: uint32): NetState =
       inputSeq: session.appliedInputSeq.getOrDefault(hero.index, 0'u32))
     if hero.down:
       netHero.flags = netHero.flags or NetHeroFlagDown
+    if hero.facing < 0:
+      netHero.flags = netHero.flags or NetHeroFlagLeft
     if hero.invulnTimer > 0.0:
       netHero.flags = netHero.flags or NetHeroFlagInvuln
     if hero.respawnTimer > 0.0:
@@ -1044,6 +1046,13 @@ proc applyState(s: NetState) =
       gs.bombs[index] = int(netHero.bombs)
     hero.character = int(netHero.character)
     hero.down = (netHero.flags and NetHeroFlagDown) != 0
+    # Facing: the predicted local hero sets its own from the live input
+    # (predictStep), the others take it from the snapshot.
+    if not (index == session.slot and netPredictOn):
+      let wantFacing = if (netHero.flags and NetHeroFlagLeft) != 0: -1 else: 1
+      if wantFacing != hero.facing and hero.obj != nil:
+        hero.facing = wantFacing
+        discard hero.obj.setFlip(wantFacing < 0, false)
     hero.invulnTimer = netHero.invulnTimer
     hero.respawnTimer = netHero.respawnTimer
     let wantAnim =
@@ -1407,6 +1416,11 @@ proc predictStep(dx, dy: float32; deltaTime: float32) =
   let hero = addr world.players[session.slot]
   if hero.obj == nil or hero.down or hero.respawnTimer > 0.0:
     return
+  if dx != 0.0'f32:
+    let want = if dx < 0.0'f32: -1 else: 1
+    if want != hero.facing:
+      hero.facing = want
+      discard hero.obj.setFlip(want < 0, false)
   if dx == 0.0'f32 and dy == 0.0'f32:
     predictAccum = 0.0'f32
     if hero.currentAnim != "Idle":

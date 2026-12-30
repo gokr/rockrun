@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Heroes face where they run.** The miner sprite is mirrored on a
+  horizontal change of direction (`Player.facing`, `setFlip`), so a hero
+  turns left/right instead of sliding sideways. The facing is replicated
+  in the snapshot (`NetHeroFlagLeft`); the predicted local hero sets its
+  own from the live input.
+- **A 4-frame run cycle.** The run strip (and its 3 colour variants) now
+  has four distinct poses: the legs swing left/pass/right/pass while the
+  arms run a quarter cycle behind, so no two frames are the same.
 - **Collectible bombs.** Level symbol `B` places a bomb pickup (2 in
   cave 1). Walking into one puts it in your pocket (the HUD shows `B1`
   next to your lives). Press the plant key (1/2/3/4, or controller B) to

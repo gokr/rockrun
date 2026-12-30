@@ -196,6 +196,18 @@ proc playAnim(player: var Player; animName: string) =
         ($player.obj.getCurrentAnim()).find("Dig") >= 0:
       animSawDig = true
 
+proc applyFacing(player: var Player; dx: float32) =
+  ## Mirrors the hero sprite so it faces the way it moves. The miner strips
+  ## are drawn front-on with an asymmetric arm/leg stance, so a horizontal
+  ## flip reads as "facing left" instead of sliding sideways.
+  if dx == 0.0'f32 or player.obj == nil:
+    return
+  let want = if dx < 0.0'f32: -1 else: 1
+  if want == player.facing:
+    return
+  player.facing = want
+  discard player.obj.setFlip(want < 0, false)
+
 proc updatePlayer*(player: var Player; deltaTime: float32) =
   ## Applies movement, digging, animation and push feedback for one hero.
   if player.obj == nil or gs.phase != phPlaying:
@@ -205,6 +217,7 @@ proc updatePlayer*(player: var Player; deltaTime: float32) =
     return
 
   let (dx, dy) = inputDirection(player)
+  applyFacing(player, dx)
   let previousSpeed = player.obj.getSpeed()
   var speed = previousSpeed
   speed.fX = dx * PlayerSpeed

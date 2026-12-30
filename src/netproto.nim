@@ -93,6 +93,7 @@ const
   NetHeroFlagDown* = 0x01'u8
   NetHeroFlagInvuln* = 0x02'u8
   NetHeroFlagRespawning* = 0x04'u8
+  NetHeroFlagLeft* = 0x08'u8 ## the hero is facing left
 
 # ---------------------------------------------------------------------------
 # Quantisation

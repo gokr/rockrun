@@ -542,8 +542,21 @@ def miner(slot, action, frame):
                width=max(1, int(round(width * k))),
                joint="curve")
 
-    stride = (1 if frame else -1) if action == 'run' else 0
-    bob = (frame % 2) * (5 if stride else 3)
+    # A 4-frame run cycle: the stride swings -1 -> 0 -> +1 -> 0 so the
+    # legs pass through a neutral pose instead of snapping left/right,
+    # and the body only bobs on the two extreme frames.
+    if action == 'run':
+        # Legs swing through 4 distinct poses (left forward, passing, right
+        # forward, passing) and the arms run half a cycle behind them, so
+        # every frame of the cycle looks different instead of two poses
+        # repeated with a bob.
+        stride = [-1, 0, 1, 0][frame % 4]
+        arm = [0, 1, 0, -1][frame % 4]
+        bob = [0, 3, 0, 3][frame % 4]
+    else:
+        stride = 0
+        arm = 0
+        bob = (frame % 2) * 3
 
     # --- body -----------------------------------------------------------
     boot_rgb = '#5f6878' if metal else '#634039'
@@ -572,7 +585,9 @@ def miner(slot, action, frame):
 
     for side in (-1, 1):
         x = 48 + side * 31
-        y = 66 + stride * side * 9
+        # Arms lead/lag the legs by a quarter cycle (the `arm` phase), so
+        # the running pose is never symmetric.
+        y = 66 + (stride - arm) * side * 9
         oval((x-13, y-12, x+13, y+12), glove_rgb, ink)
 
     # --- head -----------------------------------------------------------
@@ -660,7 +675,7 @@ def miner(slot, action, frame):
 
 def make_hero_strips():
     for slot, suffix in enumerate(['', '2', '3', '4']):
-        for action, count in [('idle', 2), ('run', 2), ('dig', 3)]:
+        for action, count in [('idle', 2), ('run', 4), ('dig', 3)]:
             strip = Image.new('RGBA', (MINER_SIZE * count, MINER_SIZE))
             for i in range(count):
                 strip.paste(miner(slot, action, i), (MINER_SIZE*i, 0))

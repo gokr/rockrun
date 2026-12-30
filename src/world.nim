@@ -63,6 +63,7 @@ type
     invulnTimer*: float32
     currentAnim*: string
     digAnimTimer*: float32
+    facing*: int ## -1 left, 1 right
     digFlip*: bool
     down*: bool ## out of lives for the run (spectating)
 
