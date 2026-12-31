@@ -16,6 +16,7 @@ import strformat
 import strutils
 import sequtils
 import options
+import times
 
 import norx
 import game
@@ -346,6 +347,12 @@ proc runFinalChecksMp() =
     echo "Rockrun multiplayer checks passed"
 
 var spinHookLogged = false
+var perfFrames: int
+var perfWall, perfLast, perfStart: float
+let perfEnabled* = getEnv("ROCKRUN_FPS") != ""
+  ## ROCKRUN_FPS=1 prints a one-line frame rate report every 2 seconds.
+  ## Profiling hook: heavy caves are dominated by ORX's physics step, so
+  ## this is the quickest way to see whether a config change helped.
 
 var crushArmed = true
 var amoebaArmed = true
@@ -458,7 +465,7 @@ proc setEnginePaused(paused: bool) =
   ##
   ## NOTE: a CLOCK_MODIFIER_MULTIPLY of 0.0 is a NO-OP in ORX (0 means
   ## "modifier disabled"), so boulders kept falling while paused before.
-  ## orxPhysics_EnableSimulation(false) really freezes the sim but still
+  ## enableSimulation(false) really freezes the sim but still
   ## lets updateGame run, which is what we want for a pause menu.
   enableSimulation(not paused)
 
@@ -1380,6 +1387,19 @@ proc updateGame(clockInfo: ptr orxCLOCK_INFO; context: pointer) {.cdecl.} =
   ## never in the same frame their predecessors were removed.
   world.flushDestroyed()
   world.flushPendingSpawns()
+  if perfEnabled:
+    inc perfFrames
+    let now = epochTime()
+    if perfLast == 0.0:
+      perfLast = now
+      perfStart = now
+    elif now - perfLast >= 2.0:
+      let fps = perfFrames.float / (now - perfStart)
+      echo "FPS ", fps.int, " bodies=", world.bodyCount(),
+           " blocks=", world.blocks.len
+      perfFrames = 0
+      perfStart = now
+      perfLast = now
 
 proc checkInputBindings(): bool =
   ## Verifies both keyboard and controller bindings from config.

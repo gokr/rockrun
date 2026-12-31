@@ -73,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cave 5 (and 9) ran in slow motion - a physics spiral of death.** ORX
+  steps the world `floor(dt * StepFrequency)` times per frame with no
+  upper bound, so a cave that drops below 60 fps runs several physics
+  steps per frame: cave 5 (385 bodies) fell to 8 fps, which meant a 125 ms
+  frame, which ran 7 substeps, which made the next frame slower still
+  (cave 9: 5 fps). Physics now runs at 30 Hz (`StepFrequency = 30`) with
+  `Interpolate = true` so rendering stays smooth between steps: cave 5
+  went 8 -> 49 fps and cave 9 5 -> 52 fps. The debug build was also
+  checked and is NOT the cause (debug and release measure the same; the
+  time is inside Box2D). `ROCKRUN_FPS=1` prints a frame-rate line every
+  2 s.
 - **The amoeba growth sweep was never actually played.** ORX only *creates*
   the animations reachable from an animation set's `StartAnimList`; `Grow`
   was not in it, so `setCurrentAnim("Grow")` returned FAILURE and every

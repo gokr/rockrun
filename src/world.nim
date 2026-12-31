@@ -441,6 +441,10 @@ proc flushPendingSpawns*() =
         boulders.add(boulder)
   pendingSpawns.setLen(0)
 
+proc bodyCount*(): int =
+  ## Number of static cell bodies alive (walls, steel, dirt, amoeba).
+  wallObjects.len
+
 proc lastGrowOverlay*(): tuple[obj: ptr orxOBJECT, angle: float32] =
   ## The most recent amoeba growth overlay and the angle it was given
   ## (tests: the flow-in direction must come from the parent cell).
