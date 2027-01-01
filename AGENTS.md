@@ -206,7 +206,9 @@ python3 tools/genassets.py   # data/texture, data/sound, assets/miners.png
 ## Release and distribution
 
 Version lives in `rockrun.nimble`; `CHANGELOG.md` follows Keep a Changelog
-and is derived from git history. Distribution scripts (adapted from
+and is derived from git history. The full checklist (version bump, test
+suites, packages, tag, GitHub release, itch.io) is in
+[`docs/RELEASING.md`](docs/RELEASING.md). Distribution scripts (adapted from
 Tankfeud): `makelinux.sh` (AppImage, needs `appimagetool`),
 `makewindows.sh` (Windows zip via Vagrant VM + `scripts/*.bat`),
 `makemac.sh` (DMG, run on macOS), `publish.sh gokra/rockrun` (itch.io via

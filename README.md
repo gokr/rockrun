@@ -170,6 +170,10 @@ Cross-platform packages (adapted from the Tankfeud build setup):
 | macOS    | `./makemac.sh`     | DMG app bundle (run on a Mac) |
 | itch.io  | `./publish.sh gokra/rockrun` | pushes linux/windows/mac builds via `butler` |
 
+Cutting a release end to end (version bump, CHANGELOG, tests, packages,
+git tag, GitHub release, itch.io) is documented in
+[`docs/RELEASING.md`](docs/RELEASING.md).
+
 The Windows VM needs a one-time `scripts/windows-setup.bat` run as
 Administrator (installs Chocolatey, Git, Nim, MinGW); `makeorxwindows.sh`
 builds the bundled `orx.dll` inside the VM. macOS builds ad-hoc sign the

@@ -26,6 +26,20 @@ if [ ! -f $SCRIPT_DIR/build/orx/orx.dll ]; then
 fi
 cp $SCRIPT_DIR/build/orx/orx.dll $DEST/
 
+# Stage the enetnim bindings into the shared tree: the Windows build
+# needs them (ENet is a link-time dependency now that the game has
+# networked multiplayer) but cannot fetch them with nimble - the shared
+# tree has no .git and `nimble install -d -y` fails with `git ls-files`
+# exit 128 on an exported checkout.
+ENETNIM_DIR="${ENETNIM_DIR:-$HOME/git/enetnim}"
+if [ ! -d "$ENETNIM_DIR/src" ]; then
+  echo "Error: enetnim checkout not found at $ENETNIM_DIR (set ENETNIM_DIR)"
+  exit 1
+fi
+rm -rf build/winbuild
+mkdir -p build/winbuild/enetnim
+cp -a "$ENETNIM_DIR/src" build/winbuild/enetnim/
+
 # Build the exe in the VM
 echo "Building rockrun.exe in the Vagrant VM..."
 vagrant up
