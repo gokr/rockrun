@@ -1,6 +1,6 @@
-# The image is built from this directory only and needs index.html, rockrun.css,
-# assets/ and server/. Everything else here would be shipped to the Docker
-# daemon as build context for nothing.
+# The image is built from this directory only and needs index.html,
+# releases.html, rockrun.css, assets/ and server/. Everything else here would
+# be shipped to the Docker daemon as build context for nothing.
 .git
 .gitignore
 server/rockrunwebsite

@@ -34,7 +34,9 @@ RUN groupadd --gid 10001 site \
 
 WORKDIR /app
 COPY --from=builder /out/rockrunwebsite ./rockrunwebsite
-COPY index.html rockrun.css ./public/
+# index.html is stamped with the current version and releases.html is
+# generated from CHANGELOG.md - both by tools/genwebsite.py, committed.
+COPY index.html releases.html rockrun.css ./public/
 COPY assets/ ./public/assets/
 
 ENV PORT=8080 STATIC_DIR=/app/public

@@ -87,6 +87,8 @@ that Tankfeud and NimCP also use).
 | File | Role |
 |---|---|
 | `website/index.html`, `rockrun.css`, `assets/` | the static site |
+| `website/releases.html` | release notes, **generated** from `CHANGELOG.md` |
+| `tools/genwebsite.py` | writes `releases.html` + stamps the version into `index.html` |
 | `website/server/rockrunwebsite.nim` | the server (see below) |
 | `website/server/rockrunwebsite.nimble` | pins MummyX by git commit |
 | `website/Dockerfile` | image build (build context is `website/` only) |
@@ -110,6 +112,18 @@ that Tankfeud and NimCP also use).
   (`/app/public` in the image).
 - Security headers match ktd2 (`X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`); HSTS comes from Caddy.
+
+**Release page and version:** `website/releases.html` mirrors `CHANGELOG.md`
+(every version, newest first, with the GitHub release/compare links) and
+`website/index.html` shows the current version in
+`<strong id="version">`. Both are produced by `tools/genwebsite.py`, never
+edited by hand: it reads the version from `rockrun.nimble` and the release
+sections (not `[Unreleased]`) from `CHANGELOG.md`, so the site cannot drift
+from what shipped. Run `python3 tools/genwebsite.py` after bumping the
+version / writing the changelog section (the release checklist in
+`docs/RELEASING.md` does) and `python3 tools/genwebsite.py --check` to
+verify; the commit carries the regenerated HTML, which is also what the
+Docker `COPY` ships.
 
 **Dependency gotcha:** MummyX is not in nimble's package directory (which only
 lists upstream `guzba/mummy` 0.4.5), so `requires "mummy >= 0.4.6"` would
@@ -201,6 +215,7 @@ Also re-generate after changing the generators, and verify determinism:
 ```bash
 python3 tools/genlevels.py   # data/config/levels.ini
 python3 tools/genassets.py   # data/texture, data/sound, assets/miners.png
+python3 tools/genwebsite.py  # website/releases.html + version in index.html
 ```
 
 ## Release and distribution

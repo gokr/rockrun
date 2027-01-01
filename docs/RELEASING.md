@@ -54,6 +54,11 @@ and is only worth running when the dedicated server changed.
 - Docs that describe the shipped feature set: `AGENTS.md` (layout, build,
   conventions), `README.md` (controls, building, distribution),
   `docs/MULTIPLAYER.md` when netplay changed.
+- Regenerate the website: `python3 tools/genwebsite.py` rewrites
+  `website/releases.html` (the release notes page, mirroring the changelog)
+  and stamps the new version into `website/index.html`. `--check` reports
+  whether the committed HTML is current - commit the result with the
+  release.
 
 The changelog section is also the GitHub release body, so make it
 self-contained.
@@ -145,16 +150,19 @@ gh release view vX.Y.Z --json name,assets
 butler status gokra/rockrun
 ```
 
-## 7. Post-release
+## 7. Verify and post-release
 
 - The AppImage cannot run the scripted startup test (the ORX bootstrap
   tries to `createDir("screenshots")` inside the read-only AppImage; the
-  1.3.0 build already behaved this way). Verify the AppImage with
-  `--help` and a normal launch instead; run the test suites against the
-  plain `./rockrun` binary.
-
-- The website's Download button points at the itch page, so nothing to
-  redeploy for a release; only homepage content changes need the Arcane
-  sync/build/redeploy in AGENTS.md.
+  1.3.0 build already behaved this way). Verify the AppImage with `--help`
+  and a normal launch instead; run the test suites against the plain
+  `./rockrun` binary. For the Windows zip, run `rockrun.exe --help` from
+  the VM against the unpacked build.
+- The website: `releases.html` and the front-page version come from
+  `tools/genwebsite.py` and are committed, so a push to `main` carries
+  them; the container only needs the usual Arcane sync + build + redeploy
+  (AGENTS.md) because a sync never rebuilds the image. The Download button
+  still points at the itch page; no per-release website edit is needed
+  beyond regenerating the two pages.
 - Leave `## [Unreleased]` empty at the top of `CHANGELOG.md` for the next
   release cycle.

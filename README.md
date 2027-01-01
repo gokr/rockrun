@@ -157,6 +157,7 @@ Regenerating art or levels:
 ```bash
 python3 tools/genassets.py   # textures + sound effects (deterministic)
 python3 tools/genlevels.py   # data/config/levels.ini (deterministic)
+python3 tools/genwebsite.py  # website/releases.html + the version on the front page
 ```
 
 ## Distribution
@@ -312,6 +313,7 @@ src/ui.nim         HUD text and transient center-screen messages
 src/screenshots.nim PNG screenshot helper
 tools/genassets.py deterministic texture/sound generator (data/texture|sound)
 tools/genlevels.py deterministic cave generator -> data/config/levels.ini
+tools/genwebsite.py website release page from CHANGELOG.md + version stamp
 data/config/       ORX configuration (physics, FX, input, HUD, menus, levels)
 data/texture|sound|music/  game assets (see data/ASSETS.md)
 assets/            crew and logo artwork, preview gallery (index.html)
@@ -324,9 +326,14 @@ docs/              design notes (MULTIPLAYER.md)
 The homepage lives at <https://www.rockrun.win> and is served by a small
 Nim + [MummyX](https://github.com/gokr/mummy) HTTP server in
 `website/server/rockrunwebsite.nim`; the pages themselves are the static
-`website/index.html`, `website/rockrun.css` and `website/assets/` (copies of
+`website/index.html`, `website/releases.html` (release notes, generated from
+`CHANGELOG.md`), `website/rockrun.css` and `website/assets/` (copies of
 the game's Bungee font, its license and the theme music).
 `assets/index.html` is the full-resolution crew & logo preview gallery.
+
+`website/releases.html` and the version shown on the front page come from
+`python3 tools/genwebsite.py` (run it after a version bump or a new
+CHANGELOG section; `--check` reports whether the site is up to date).
 
 The server exists so the homepage can grow server-side features under
 `/api/` (release feed, counters, newsletter). It reacts to the same three

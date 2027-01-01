@@ -64,3 +64,33 @@ article p{font-size:16px;margin-bottom:0}
 footer{text-align:center;padding:25px;font-size:14px;background:#090b10}footer a{text-decoration:underline}
 @media(max-width:850px){nav{gap:15px;font-size:12px}.actions a{padding:13px;font-size:13px}.cards{grid-template-columns:1fr 1fr}}
 @media(max-width:720px){header{flex-wrap:wrap;gap:18px;padding:14px 5%}nav{order:3;justify-content:space-evenly;width:100%}.brand{font-size:20px}button{font-size:12px;padding:7px}.hero{background:linear-gradient(transparent 35vw,#0b0c11 75vw),url(assets/chase.webp) right top/132% auto no-repeat;min-height:0;padding:55vw 6% 45px}.pitch{width:100%;text-align:center}h1{font-size:6.4vw}h1 img{margin:0 auto 15px}.pitch p{max-width:none}.actions{justify-content:center;gap:10px}.actions a{font-size:12px;padding:13px 10px}#game{display:block}#game img{margin-top:24px}main>section:not(.hero){padding:40px 5%}article p{font-size:14px}article{padding:28px 5px 15px}b{top:9px;left:9px}}
+/* Release notes page (generated from CHANGELOG.md) + version stamp */
+.versionline{font-size:clamp(15px,1.1vw,18px);color:#dadbe0}
+.versionline strong{font:normal 16px Bungee,sans-serif;color:#ffba32;letter-spacing:.02em}
+nav a.here{color:#ffba32}
+header a.version{font:normal 14px Bungee,sans-serif;color:#ffba32;border:1px solid #ffffff42;border-radius:8px;padding:9px 13px;background:#20212a;white-space:nowrap}
+main.releases{text-align:left;padding:3vw 6% 1vw}
+.releaselead{text-align:center;max-width:760px;margin:0 auto 3vw}
+.releaselead h1{font-size:clamp(34px,4.4vw,72px);text-shadow:0 4px #050609}
+.releaselead p{font-size:clamp(16px,1.25vw,20px)}
+.releaselead .actions{justify-content:center}
+.versions{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin-top:26px;padding:0;background:none;border:0}
+.versions a{font:normal 13px Bungee,sans-serif;padding:8px 12px;border:1px solid #ffffff42;border-radius:8px;background:#20212a}
+.versions a.active,.versions a:hover{color:#231309;background:linear-gradient(#ffcf47,#ff9e1d);border-color:#ffdc76}
+article.release{max-width:860px;margin:0 auto 3vw;background:#191e28;border:1px solid #ffffff20;border-radius:15px;padding:28px 30px}
+.releasehead{display:block;background:none;border:0;padding:0 0 12px;border-bottom:1px solid #ffffff20}
+.releasehead h2{font-size:clamp(24px,2.4vw,44px);margin:0;color:#fff4db;text-shadow:0 3px #050609}
+.releasehead time{display:block;margin-top:8px;color:#ffba32;font:normal 13px Bungee,sans-serif;letter-spacing:.03em}
+.releasehead .links{margin:10px 0 0;font-size:14px}
+.releasehead .links a{color:#ffba32;text-decoration:underline;text-underline-offset:3px}
+.badge{font:normal 11px Bungee,sans-serif;color:#231309;background:linear-gradient(#ffcf47,#ff9e1d);border-radius:6px;padding:4px 7px;vertical-align:middle;margin-left:10px;text-shadow:none;letter-spacing:.04em}
+article.release h3{margin:22px 0 6px;font-size:clamp(15px,1.3vw,20px);color:#ffba32;transform:none}
+article.release p{font-size:16px;color:#dadbe0}
+article.release ul{padding-left:1.4em;color:#dadbe0;font-size:16px}
+article.release li{padding-left:.25em;margin:.5em 0}
+article.release li::marker{content:'◆ ';color:#27c8f5}
+article.release li strong{color:#fff4db}
+article.release code,.releaselead code,main.releases code,#controls code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:#0d0e13;border:1px solid #ffffff20;border-radius:4px;padding:1px 5px}
+footer code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+@media(max-width:850px){article.release{padding:22px 18px}main.releases{padding:30px 5% 0}}
+@media(max-width:720px){.versions{gap:6px}.versions a{font-size:11px;padding:6px 9px}header a.version{font-size:11px;padding:6px 9px}}

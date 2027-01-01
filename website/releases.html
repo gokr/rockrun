@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rockrun — Release notes</title>
+<link rel="icon" href="assets/jewel.png">
+<link rel="stylesheet" href="rockrun.css">
+</head>
+<body id="top">
+<header><a class="brand" href="index.html"><img src="assets/jewel.png" alt="">Rockrun</a>
+<nav><a href="index.html#game">The game</a><a href="index.html#crew">The crew</a><a href="index.html#controls">Controls</a><a class="here" href="releases.html">Releases</a></nav>
+<a class="version" href="#v1-4-0">v1.4.0</a></header>
+<main class="releases">
+<section class="releaselead">
+<h1>Release <span>notes</span></h1>
+<p>Everything that has shipped in Rockrun, newest first — the same text as
+<a href="https://github.com/gokr/rockrun/blob/main/CHANGELOG.md">CHANGELOG.md</a> in the repository.
+The current version is <strong>v1.4.0</strong> (2027-01-01).</p>
+<div class="actions"><a class="cta" href="https://gokra.itch.io/rockrun">Download v1.4.0</a><a class="cta" href="https://github.com/gokr/rockrun">GitHub</a></div>
+<nav class="versions"><a class="active" href="#v1-4-0">1.4.0</a> <a href="#v1-3-0">1.3.0</a> <a href="#v1-2-0">1.2.0</a> <a href="#v1-1-0">1.1.0</a> <a href="#v1-0-0">1.0.0</a> <a href="#v0-3-2">0.3.2</a> <a href="#v0-3-1">0.3.1</a> <a href="#v0-3-0">0.3.0</a> <a href="#v0-2-0">0.2.0</a> <a href="#v0-1-0">0.1.0</a></nav>
+</section>
+<article class="release" id="v1-4-0">
+<header class="releasehead">
+<h2>1.4.0 <span class="badge">Latest</span></h2>
+<time datetime="2027-01-01">2027-01-01</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v1.4.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v1.3.0...v1.4.0">Diff ↗</a></p>
+</header>
+<p>Networked multiplayer, a headless dedicated party server, collectible bombs - and a physics fix for the big caves.</p>
+<h3>Added</h3>
+<ul>
+<li><strong>Heroes face where they run.</strong> The miner sprite is mirrored on a horizontal change of direction (<code>Player.facing</code>, <code>setFlip</code>), so a hero turns left/right instead of sliding sideways. The facing is replicated in the snapshot (<code>NetHeroFlagLeft</code>); the predicted local hero sets its own from the live input.</li>
+<li><strong>A 4-frame run cycle.</strong> The run strip (and its 3 colour variants) now has four distinct poses: the legs swing left/pass/right/pass while the arms run a quarter cycle behind, so no two frames are the same.</li>
+<li><strong>Collectible bombs.</strong> Level symbol <code>B</code> places a bomb pickup (2 in cave 1). Walking into one puts it in your pocket (the HUD shows <code>B1</code> next to your lives). Press the plant key (1/2/3/4, or controller B) to drop it in your cell: a 2.5 s fuse burns down with a pulsing sprite and then it explodes - a 5x5 blast that clears the terrain, shatters boulders and kills heroes and creatures in it, with a fireball, dust storm and screen shake. Bomb counts per player, planted bombs (with their fuse state) replicate over the network; the fuse runs on the host.</li>
+<li><strong>Amoeba growth is animated.</strong> A newly grown slime cell spawns a one-shot "grow" overlay (<code>AmoebaGrowFX</code>, a 4-frame blob that swells from a droplet to a full cell) on top of the slime, so the colony spreads visibly instead of squares popping in. The slime itself keeps its looping pulse.</li>
+<li><strong>Co-op boulder</strong> (<code>BoulderCoop</code>, level symbol <code>C</code>): the size of the huge one but 8x the density. One hero cannot move it (the push is blocked and the rock stays exactly put); two heroes pushing it the same way shove it along at 120 units/s. It appears in cave 1's carved lane (row 18) and is covered by the multiplayer startup test (alone: 0 units, together: 20+).</li>
+<li><code>--no-sound</code>: mutes every sound effect and the music (all SFX go through <code>world.playSound</code>, so one switch covers the game).</li>
+<li><strong>Headless dedicated party server</strong>: <code>build/server/rockrun --server [PORT]</code> runs one party with no window, no GL and no audio (ORX Dummy display/sound plugins). No local player - the first joiner takes slot 0. A 4-character party token (readable alphabet, no 0/O/1/I/L) is printed at start and shared by the first joiner; joiners pass <code>--token XXXX</code> and a wrong one is refused. The server resets to a fresh cave and a new token when the last player leaves. ~15.9 MB RSS. Build with <code>nimble build_server</code>, test with <code>nimble test_server</code>.</li>
+<li><strong>Firefly explosions are now real explosions.</strong> A firefly blast is a 5x5 (radius 2) detonation instead of a 3x3 puff: a fireball plus a heavy dust storm, screen shake, and everything caught in it dies - heroes, other creatures (consumed, not chained: the original has no chain explosions) and boulders, which shatter.</li>
+<li><strong>A butterfly blast on amoeba crystallises it.</strong> A butterfly exploding next to the slime turns the amoeba cells it catches into diamonds (the original's rule: a butterfly's explosion fills its 3x3 with diamonds wherever it is not steel or occupied).</li>
+<li><code>--help</code> / <code>-h</code>: prints all options (display, network, game, testing) and controls, then exits before ORX opens a window.</li>
+<li><strong>Networked multiplayer</strong> (host-authoritative listen server): run <code>rockrun --host [PORT]</code> on one machine and <code>rockrun --connect HOST[:PORT]</code> on the others (up to four players). The host owns the simulation (physics, dig/collect, creatures, amoeba, timer); clients send one input line per tick and render the host's snapshots. Built on ENet via the <code>enetnim</code> library: reliable channel for control (welcome, terrain grid, events) and an unreliable channel for the per-tick input and state streams. Joining mid-run works (terrain grid resend).</li>
+<li><code>nimble test_net</code> / <code>tools/test_net.sh</code>: a loopback smoke test that starts a host and a client, checks the handshake, that the joining hero appears, and that the client's input actually moves its hero.</li>
+<li>The startup test (<code>--startup-test</code>) now also round-trips every wire message type and completes a real two-host ENet handshake.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>Cave 5 (and 9) ran in slow motion - a physics spiral of death.</strong> ORX steps the world <code>floor(dt * StepFrequency)</code> times per frame with no upper bound, so a cave that drops below 60 fps runs several physics steps per frame: cave 5 (385 bodies) fell to 8 fps, which meant a 125 ms frame, which ran 7 substeps, which made the next frame slower still (cave 9: 5 fps). Physics now runs at 30 Hz (<code>StepFrequency = 30</code>) with <code>Interpolate = true</code> so rendering stays smooth between steps: cave 5 went 8 -&gt; 49 fps and cave 9 5 -&gt; 52 fps. The debug build was also checked and is NOT the cause (debug and release measure the same; the time is inside Box2D). <code>ROCKRUN_FPS=1</code> prints a frame-rate line every 2 s.</li>
+<li><strong>The amoeba growth sweep was never actually played.</strong> ORX only <em>creates</em> the animations reachable from an animation set's <code>StartAnimList</code>; <code>Grow</code> was not in it, so <code>setCurrentAnim("Grow")</code> returned FAILURE and every new slime cell simply popped in. The list is now <code>Pulse # Grow</code> (first entry is still the initial animation) and the startup test asserts that <code>Amoeba</code> can switch to <code>Grow</code> - it fails if the entry is dropped.</li>
+<li><strong>The growth sweep came in from the wrong side vertically.</strong> ORX rotates clockwise with +y down, so the rotation that makes the strip sweep in from the parent cell is atan2(dy, dx) in screen axes - the vertical cases were negated. Growth directions now come from one helper (<code>world.growAngle</code>).</li>
+<li><strong>The client never animated amoeba growth.</strong> The terrain diff carries no parent cell, so a client now infers it from a neighbouring amoeba cell and plays the same sweep (the full grid sent at join does not animate).</li>
+<li><strong>The co-op boulder no longer has custom push logic.</strong> The hand-written reach/touch heave rule (and <code>driveCoopBoulders</code>, <code>coopPushBlocked</code>, <code>CoopTouchReach</code>) is gone: the boulder is just very heavy physics (density 96, mass ~11 vs a hero's 0.11), so pushing it alone barely moves it and several heroes pushing together add up through the physics solver. It is a shade bigger than the huge boulder and tinted iron-blue so "needs two people" reads at a glance.</li>
+<li><strong>Heroes now visibly face the direction they walk.</strong> The sprite was a fully front-facing symmetric figure, so the horizontal flip changed nothing on screen. The miner art is now a 3/4 view facing right (backpack on the left, lamp and nose on the right, eyes right of centre), so the mirror reads as "turned left". The facing flip is asserted in the startup test (walk left -&gt; mirrored, right -&gt; not).</li>
+<li><strong>The amoeba grows INTO a cell instead of popping in.</strong> The growth overlay is drawn as a blob sweeping in from the parent side (rotated to the direction the slime actually grew), with a bright leading rim, and the test asserts the overlay exists and carries the flow-in rotation.</li>
+<li><strong>Co-op boulder blocked the hero from any distance.</strong> The "one hero cannot push it" rule used the same 140-unit reach as "who is heaving with me", so a hero pointing at the rock from four cells away had its speed zeroed - an invisible wall. The block now applies only at touching distance (<code>CoopTouchReach</code> = 56 units); approaching the rock is free, leaning on it alone is not.</li>
+<li><strong>The amoeba growth animation was invisible.</strong> The grow overlay was a 64px strip at Scale 0.125 = 8x8 px. It is now a 256px strip (one cell, like the slime) built from the slime texture itself, and it swells from a bright bud to a full cell.</li>
+<li><strong>Amoeba pulse was too subtle to see.</strong> The looping pulse varied brightness by only +-8%; it now swings 0.72 -&gt; 1.22 with the bubbles scaling along, so the colony visibly breathes.</li>
+<li><strong>The co-op boulder looked like the huge one.</strong> It is now a shade bigger (58.88 vs 53.76 units) and tinted iron-blue, so "needs two people" reads at a glance.</li>
+<li><strong>Prediction polish.</strong> The client's predicted hero now steps with the host's fixed 60 Hz timestep (a frame-rate dependent step drifted and got corrected every snapshot), does not walk into brick/steel/amoeba cells, only predicts while the cave is actually being played (it used to nudge the hero during the intro/countdown/pause), and plays its own run/idle animation instead of waiting a round trip for the host's.</li>
+<li><strong>Amoeba colonies turning into boulders desynced and hung network clients.</strong> The snapshot entity counts (heroes/boulders/gems/creatures) were <code>uint8</code>; an amoeba colony that grows to its 200-cell limit turns into boulders, which on a big cave pushed the world past 255 rocks. The count then wrapped: the client read a truncated boulder list and parsed the remainder of the message as garbage gems/creatures - the colony appeared to become empty space, and the client churned object creation and destruction every tick until it stalled. The counts are <code>uint16</code> now, <code>decodeState</code> requires the reader to land exactly on the end of the message (so a desynchronised field is rejected rather than decoded into nonsense), and the boulder entry lost the fields a client never used (<code>vx</code>, <code>vy</code>, <code>spin</code> - it has no simulation) with the rotation quantised to a 16-bit turn, keeping a 520-boulder snapshot at 5.7 KB. <code>NetProtocolVersion</code> is 2.</li>
+<li><strong>Removed the <code>--sand</code> option.</strong> The experimental loose-sand mechanic (boulders pressing refined grains dynamic) never earned its keep: it was off by default, heavy on large caves, and not replicated over the network. Refined sand is simply static again, and a boulder resting on a grain still eats it.</li>
+<li><strong>Client-side Pause/Restart desynced the cave.</strong> On a client those keys acted locally: <code>setEnginePaused(false)</code> re-enabled the physics simulation the client disables on purpose, and <code>reloadLevel()</code> reloaded the cave from the local level definition - undoing every dug cell, because the host's terrain shadow was unchanged and it never diffed them again. They now show "Only the host can pause / restart the cave".</li>
+<li><strong>Quitting left a ghost hero.</strong> The session was never torn down on exit, so <code>Bye</code> was never sent and the host waited for the ENet timeout. A client's <code>Bye</code> now drops its slot immediately (and no longer stops the whole session, which was a bug in the first cut of this fix), and a host's <code>Bye</code> tells the clients the game is over.</li>
+<li><strong>Heroes were effectively invincible: the crush rule read stale speeds.</strong> Boulder/hero contacts are queued during the physics step and drained a frame later, by which time Box2D's solver has already zeroed the landing boulder's velocity. <code>boulderApproach</code> read the live speed, so a real landing looked like a gentle settle (<code>closing</code> ~ 0) and the crush never fired. It now uses the existing pre-step speed snapshot (the same one landing sounds use), and hero speeds are snapshotted too. This was latent before netplay; networking changed the frame phasing enough to expose it.</li>
+<li><strong>One fine grain vanished per refined sand cell on network clients.</strong> The <code>TerrainGrainBit</code> marker was 0x100, which collides with grain slot 8 (<code>1 shl 8</code>), so an intact cell encoded as 0xFFFF and the client decoded it as 15 grains. The collision also made the value identical on both sides, so the terrain diff never corrected it. Terrain cells are 32-bit now with the marker at bit 16.</li>
+<li><strong>Boulders did not rotate on network clients.</strong> The snapshot carried position and velocity only; it now also carries the world rotation and angular velocity, which the client applies with <code>setWorldRotation</code> / <code>setAngularVelocity</code>.</li>
+<li><strong>The full terrain grid overflowed the message cap for big caves.</strong> With 4-byte cell codes Level 9 (88x50) needs ~17.6 KB against the 8 KB snapshot limit, so a client joining a large cave got no grid at all. The grid now has its own 64 KB limit (<code>NetMaxTerrainMessageSize</code>) and ENet fragments it reliably.</li>
+<li><strong>Fine sand was removed in the wrong order on network clients.</strong> The terrain grid carried only a grain <em>count</em> per cell, so the client deleted an arbitrary subset (its last entries, i.e. bottom-up) instead of the grains the host actually dug - visible in play as a big dirt block smearing upwards/away while the host's grain vanished in place. Terrain cells are now 16-bit: the kind in the low byte plus, for refined sand, the bitmask of the 16 sub-cell grains that remain, so both sides remove exactly the same grains.</li>
+<li><strong>Network clients saw no particle effects.</strong> A client runs no physics contacts or creature code, so the host's dust puffs and gem sparkles never appeared there. <code>world.spawnBurst</code> now reports through an optional host-side sink, forwarded as a small unreliable <code>Fx</code> message and replayed locally on the client.</li>
+<li><strong>Dug terrain never reached network clients.</strong> The cave grid was sent once at join and never again, so a client saw the cave as it was when it connected: dirt stayed put, blasts were invisible. The host now sends per-cell <code>TerrainDiff</code> messages every tick for the cells that changed (capped per tick), and a cave change broadcasts <code>LevelStart</code> plus a fresh full grid. A second joiner now also gets the grid (the "grid sent" flag was global, not per peer).</li>
+<li><strong>A network client never deleted anything.</strong> The client frame early-returned before <code>world.flushDestroyed</code> / <code>flushPendingSpawns</code>, so removed objects (dug cells, collected gems, despawned snapshots) kept drawing.</li>
+<li><strong>Pause froze the game logic but not the physics.</strong> ORX treats a <code>CLOCK_MODIFIER_MULTIPLY</code> of <code>0.0</code> as "modifier disabled", so boulders kept falling while the game said PAUSED. Pause now uses <code>orxPhysics_EnableSimulation(false)</code>, which freezes the simulation and still lets the update callback run (rendering, input, HUD).</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><code>src/world.nim</code>: player slots are index-stable (<code>ensurePlayerSlot</code>, <code>hasPlayerSlot</code>, <code>spawnPlayerAt</code>, <code>appendPlayer</code>) so a network player can join slot 3 while the host plays slot 1, plus terrain grid snapshot/apply helpers and boulder size mapping. <code>config.nims</code> finds the <code>enetnim</code> checkout via <code>ENETNIM_DIR</code> (default <code>~/git/enetnim</code>).</li>
+</ul>
+</article>
+<article class="release" id="v1-3-0">
+<header class="releasehead">
+<h2>1.3.0</h2>
+<time datetime="2026-12-29">2026-12-29</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v1.3.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v1.2.0...v1.3.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Five new caves, taking the run from five to ten (<code>LevelCount = 10</code>): "The Shafts" (a 40x58 vertical mine crossed by four open shafts), "Butterfly Garden" (wide gardens full of butterflies and brick), "Slime Works" (five competing amoeba colonies), "The Grand Cavern" (88x50, the biggest cave in the game) and "The Crucible" (four chambers around a steel-ringed stack, with huge guards at the exit). All are generated deterministically by <code>tools/genlevels.py</code> and start with room for four players.</li>
+<li>Startup validation now flood-fills each cave from the first spawn: a gem, the exit or a creature walled off behind steel or brick fails the config check instead of shipping an unwinnable cave.</li>
+<li>Homepage https://www.rockrun.win is live: a Nim + MummyX server in <code>website/server/rockrunwebsite.nim</code> serves the static site and reserves <code>/api/*</code> for future server-side features. Deployed as the container <code>rockrun-website</code> on wowbagger behind Caddy (port 18094). See AGENTS.md.</li>
+<li>Laptop-friendly P4 controls: player 4 can move with TGFH (in addition to the numpad) and cycle its miner with <code>[</code> / <code>]</code> (in addition to numpad 7/9), so a player without a numpad can play and pick Ottoe.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>The dig swing animation never reached the screen: ORX's <code>.</code> (immediate cut) prefix on the <code>Dig-&gt;</code> link made <code>setCurrentAnim("Dig")</code> fall straight back to Idle in the same frame, so the pickaxe was never visible. Removed the prefix for all four miners, and the startup check now only passes when ORX is actually showing Dig.</li>
+<li>Pickaxe art was clipped off the 96px frame and its handle covered the miner's face; the three swing frames are redrawn inside the frame so the pickaxe is readable at in-game size.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Cave music wraps around the five tracks for caves 6-10 (<code>modulo</code> instead of <code>clamp</code> in <code>music.trackForPhase</code>); clamping would have played the last track for every late cave.</li>
+<li>Fullscreen toggle moved to <code>F11</code> and screenshots to <code>F12</code> (F and H are now P4 movement keys); start-screen hints updated.</li>
+<li>More recognisable miners: Gus gets a bushy chin beard with a moustache, Ruby has long ginger hair with a side ponytail, eyelashes, rosy cheeks and lips, and Ottoe's robot face is silver with a glowing cyan eye pair, grille mouth and cheek rivets instead of a black face.</li>
+</ul>
+</article>
+<article class="release" id="v1-2-0">
+<header class="releasehead">
+<h2>1.2.0</h2>
+<time datetime="2026-12-28">2026-12-28</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v1.2.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v1.1.0...v1.2.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li><strong>Start screen</strong> using the supplied crew and logo artwork: logo, one card per controller slot with the four miner portraits (Finn, Gus, Ruby, Ottoe), join/ready state, a pulsing start prompt and control hints. Hidden once a run begins; gameplay HUD widgets hide behind it.</li>
+<li><strong>Per-controller character picker</strong> on the start screen: every player slot cycles between the four miners independently of its input bindings (bumpers on the pad; Q/E, <code>,</code>/<code>.</code>, U/O, numpad 7/9 on the keyboard). Animation sets follow the chosen miner, so controller 2 can play Finn without breaking its inputs or animation names.</li>
+<li><strong>Credits screen</strong> (<code>C</code> / controller <code>X</code>) listing every Kevin MacLeod track by its title and author plus the CC-BY 4.0 license line, per the incompetech FAQ, alongside art, font and code credits.</li>
+<li><strong>More music</strong>: one looping Kevin MacLeod track per cave plus a dedicated start-screen theme, switched automatically by phase/cave (<code>src/music.nim</code>).</li>
+<li><strong>Resolution independence</strong> from 720p to native 4K: the logical layout stays 1280x720 world units while viewports fill the real window/screen, so physics, speeds and collisions never change. The window is resizable, <code>F</code> toggles between the saved window and the monitor's native desktop fullscreen mode, and <code>--resolution WxH</code> / <code>--fullscreen</code> select it at startup.</li>
+<li><strong>High-density artwork</strong> regenerated at 4x (256px tiles, 1024x256 creature and amoeba strips, 96x96 miner frames for all four heroes) with object scales and physics boxes compensated so visible world sizes stay identical. Startup checks assert the viewport/camera layout and every object's world footprint.</li>
+<li><strong>Amoeba pulsating slime strip</strong>: seamless full-bleed 4-frame looping texture (periodic fields wrapping in both axes) drawn through <code>AmoebaAnimSet</code> at the same 32-unit cell, so adjoining cells merge into one homogeneous mass.</li>
+<li><strong>Steel walls</strong> (<code>W</code>, solid and immune to blasts) and <strong>brick walls</strong> (<code>#</code>, wreckable by creature blasts); cave borders are steel.</li>
+<li><strong>Amoeba</strong> (<code>a</code>): classic growing slime that spreads into empty space and dirt, turns into diamonds when enclosed and into boulders past 200 cells.</li>
+<li><strong>Creature explosions</strong>: classic 3x3 blast; a butterfly bursts into a diamond per cell, a firefly leaves empty space.</li>
+<li><strong>Firefly/butterfly flight animation</strong>: 4-frame wing-flap strips (<code>FireflyAnimSet</code>/<code>ButterflyAnimSet</code>).</li>
+<li><strong>Synthesized creature sounds</strong>: firefly blast (<code>ExplodeSound</code>) and glassy butterfly shatter (<code>GlassSound</code>), generated by <code>tools/genassets.py</code>.</li>
+<li><strong>Rocky boulder impact samples</strong> (CC0, deterministic, from <code>tools/genassets.py</code>): three medium-thud variations (<code>rock_land*.wav</code>) cycled for pebbles/classic boulders, a deeper boom (<code>rock_heavy.wav</code>) for big/huge boulders, and a crystal clink for gems. Replaces the thin Kenney land click.</li>
+<li><strong>Cross-platform distribution</strong> (adapted from Tankfeud): Linux AppImage (<code>makelinux.sh</code>), Windows zip via a Vagrant VM (<code>makewindows.sh</code> + <code>scripts/*.bat</code>), macOS app bundle + DMG (<code>makemac.sh</code>), itch.io publishing (<code>publish.sh</code> via <code>butler</code>). Platform-aware <code>config.nims</code>.</li>
+<li><strong>App icon</strong> generated into <code>assets/rockrun.png</code>.</li>
+<li><strong>Crew and logo artwork</strong> under <code>assets/crew</code> and <code>assets/logos</code>, with a preview gallery (<code>assets/index.html</code>) and a standalone website (<code>website/</code>).</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><strong>Crush rules match classic Boulder Dash</strong>: a boulder only crushes when it comes down onto the hero from above; shoving or rolling it into you from the side merely pushes. Fast landings are judged by momentum (mass x closing speed), slow settlements by weight (<code>HoldMass = 2.2</code>: every boulder except <code>BoulderHuge</code> can be held on the head).</li>
+<li><strong>Creator steering</strong> follows the original BD rule: go straight while the cell ahead is free, turn only when blocked, plus corner checks so creatures cross open rooms and follow terrain instead of looping in four-cell orbits. Creatures collide with each other and never target the same cell; spawning inside solid terrain is rejected; creatures are dazed for a beat when the sand hiding them is dug away; reloading a cave destroys old creature bodies.</li>
+<li><strong>Creature crushing</strong> is far more sensitive: any boulder that actually moves into a creature pops it, from any direction.</li>
+<li><strong>Boulder density 5 -&gt; 12</strong>: the normal boulder outweighs the player (~1.9x); pebbles stay pushable, medium rocks cannot be lifted and big/huge ones are effectively immovable.</li>
+<li><strong>Boulder holding actually works</strong> (previously <code>HoldMass</code> was 0.3, so every rock beyond a pebble crushed on a gentle landing).</li>
+<li><strong>HUD</strong>: gems and time stay visible during play; pause restores score, cave name and player lives; HUD renders through the dedicated <code>HudViewport</code> camera-space layer.</li>
+<li><strong>Death sequence</strong>: red viewport flash, cause message naming the fallen player, blinking corpse; respawn picks the nearest free cell.</li>
+<li><strong>Round-start countdown</strong>: 3-2-1 beeps and a long GO beep.</li>
+<li><strong>Digging no longer awards score</strong> (diamonds and time bonus only).</li>
+<li><strong>Hero animation names are per miner</strong> (<code>Idle</code>/<code>Run</code>/<code>Dig</code>, and <code>IdleP2..4</code> for Gus/Ruby/Ottoe), fixing shared-name frame collisions.</li>
+<li><strong>Crew names unified</strong> as Finn, Gus, Ruby and Ottoe across the game, site and asset gallery.</li>
+<li><strong>Cave generation</strong> scatters steel blocks, brick runs and amoeba blobs into all five caves and validates steel borders, blast-resistant layout, creature placement and amoeba growth room.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>Huge boulder side-touch kill</strong>: the weight crush rule fired for any closing approach regardless of direction, so nudging the huge boulder killed the hero who touched it. Only a boulder landing from above can crush now; startup config check asserts both sides.</li>
+<li><strong>Silent boulder landings</strong>: impact speeds were measured a frame after the Box2D step (the solver had already zeroed falling bodies), the threshold (330 units/s) was above a one-cell drop's ~255 units/s, and the opening cave's boulder lands during the intro phase where contacts are ignored. Speeds are snapshotted before the step, the threshold is 190, rock-on-rock uses the pair's closing speed with its own throttle, and the startup test drops a rock during play to assert the thud.</li>
+<li>Huge and big boulder impacts now play a heavier sample than pebbles.</li>
+<li>Wall objects leaked across level reloads; teardown validates ORX structure pointers and defers destruction to end of frame.</li>
+<li>Hero animation frame/section name collisions produced wrong frames.</li>
+<li>Respawn no longer places the player on a teammate's cell.</li>
+<li>Fine-sand bookkeeping reworked into a flat grain list with per-cell counts; destruction guards against same-frame double frees.</li>
+<li>Creature steering never stalls (stuck detection, blocked-target re-steering, 11px body) and startup test asserts cave-2 travel.</li>
+<li>Boulders scale jitter removed so adjacent rocks touch.</li>
+<li>Dig dust bursts halved; the dig swing animation plays every other dig with a visible pickaxe.</li>
+<li>Startup sound checks validate config/files instead of creating and deleting sounds in the same tick (which races miniaudio's loader).</li>
+</ul>
+</article>
+<article class="release" id="v1-1-0">
+<header class="releasehead">
+<h2>1.1.0</h2>
+<time datetime="2026-08-16">2026-08-16</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v1.1.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v1.0.0...v1.1.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Local co-op for 1-4 players: lobby join (movement keys or controller Start), per-player lives with respawn + invulnerability, shared diamond quota, group camera with zoom-out, <code>--startup-test-mp</code> scenario.</li>
+<li>Multiplayer plan document (<code>docs/MULTIPLAYER.md</code>), race mode future.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>The single hero is now a <code>Player</code> record in <code>world.players</code> (physics object, spawn point, input set, animation state per player).</li>
+<li>Multi-spawn levels (<code>@</code>/<code>2</code>/<code>3</code>/<code>4</code>) and per-player input bindings (<code>MoveLeftP2..4</code> etc. for arrows/IJKL/numpad and controllers 2-4).</li>
+<li>Object destruction is deferred to end of frame (<code>flushDestroyed</code>) so newly created objects can never alias same-frame destroyed addresses; <code>destroyObject</code> validates ORX structure pointers (GUID check) and scrubs stale entries instead of crashing, the teardown pass is deduplicated, and fine sand grains are explicitly destroyed on reload.</li>
+<li>Heroes collide with each other again (<code>PlayerPart CheckMask 0xFFFF</code>); <code>Confirm</code> bound to <code>KEY_ENTER</code> (the ORX key name, <code>KEY_RETURN</code> was dead).</li>
+<li>HUD renders through a dedicated camera-space viewport (<code>HudViewport</code>) so text always draws on top; per-player lives lines replace the single LIVES counter.</li>
+<li>Creatures pressed against sand are dazed: when the blocking sand is dug away they take a beat to wake up (no movement, no kills), so digging into a hidden firefly gives a reaction window instead of instant death.</li>
+<li>Camera never zooms past the cave bounds.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>FX color takeover on hero respawn (<code>COMPONENT</code> colorspace).</li>
+<li>Lobby start on <code>KEY_ENTER</code>; P2 contact rules and heavier gravity.</li>
+</ul>
+</article>
+<article class="release" id="v1-0-0">
+<header class="releasehead">
+<h2>1.0.0</h2>
+<time datetime="2026-08-16">2026-08-16</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v1.0.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v0.3.2...v1.0.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Two new caves (Rumbling Depths 56x30, The Final Chamber 56x30) plus densified boulder fields in Rolling Fields and Deep Vault; First Descent stays a simple tutorial. Five caves in total.</li>
+<li>New huge boulder size ('R', ~54px) that crushes harder and can jam tunnels; generator and parser support it.</li>
+<li>Loose sand: refined grains are static by default, and a resting boulder slowly beds into loose sand, eating the grain it rests on (dust + creak) - simulated, always on.</li>
+<li><code>--sand</code> opt-in: boulder-pressed grains turn dynamic and give way in a wedge below plus the column above the contact, capped at 300 loose grains so collapse cascades stay bounded.</li>
+<li>Fullscreen toggle (F key).</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Creature steering hardened: smaller physics body (11px), blocked-target re-steering and a stuck timer; the startup test asserts cave-2 creatures travel &gt;200px so steering stalls fail CI.</li>
+<li>Fine-sand bookkeeping reworked into a flat grain list with per-cell counts (no stale pointers); destruction guards against same-frame double frees.</li>
+<li>Press Start 2P font replaced with Bungee (SIL OFL), rasterized at 64px for thick strokes; HUD renders through its own viewport so text always sits on top of the world.</li>
+<li>HUD text scales, positions and colors tuned for readability.</li>
+<li>60Hz simulation clock (<code>MainClockFrequency = 60</code>) so heavy caves no longer run in slow motion below display refresh rate.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Wall objects leaked across level reloads (the "second brick rectangle" in cave 2, which also physically blocked the hall).</li>
+<li>Boulders scale jitter removed so adjacent rocks touch.</li>
+<li>Typefaces load through the Font resource group - the custom font had never actually loaded before.</li>
+<li>Dig dust bursts halved and the dig swing animation plays every other dig with a visible pickaxe.</li>
+<li>Creature explosion no longer leaves dangling tracking records.</li>
+</ul>
+</article>
+<article class="release" id="v0-3-2">
+<header class="releasehead">
+<h2>0.3.2</h2>
+<time datetime="2026-08-16">2026-08-16</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v0.3.2">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v0.3.1...v0.3.2">Diff ↗</a></p>
+</header>
+<h3>Fixed</h3>
+<ul>
+<li>HUD now lives in the main viewport via <code>ParentCamera</code> objects; the second HUD viewport is gone. It caused the world to render twice (offset copy of the cave border visible in scrolling caves).</li>
+<li>Hero animation pivot: <code>Pivot = center</code> on the animation set keeps the sprite aligned with the physics body.</li>
+<li>Dig envelope tightened (30x34px) so tunnels match the figure size instead of digging a much wider/higher path than the player.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Fine sand is now 4x4 (8px blocks) with a pebble-richer texture; coarse blocks use Repeat (4,4) to stay seamless.</li>
+<li>Dig animation loops while digging and includes a procedurally drawn pickaxe swing (wound-up, overhead, swung-down).</li>
+<li>Fireflies/butterflies enlarged (scale 0.34, ~22px).</li>
+<li>Cave 2 start area: wide carved corridor into the left shaft and two-row-tall entrances into the central hall.</li>
+</ul>
+</article>
+<article class="release" id="v0-3-1">
+<header class="releasehead">
+<h2>0.3.1</h2>
+<time datetime="2026-08-16">2026-08-16</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v0.3.1">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v0.3.0...v0.3.1">Diff ↗</a></p>
+</header>
+<h3>Fixed</h3>
+<ul>
+<li>Player animation actually plays: ORX attaches animations through the <code>AnimationSet</code> object property and an <code>AnimationList</code> of animation sections, not an <code>AnimSet</code> property. Each animation (Idle/Run/Dig) is now its own 24px strip with a Dig-&gt;Idle link.</li>
+<li>Player visual size: 24px animation frames are rendered at object scale 1.25 (~30px hero); the physics box was re-derived to stay 26px.</li>
+<li>Cave 2 now has a clearly visible tunnel from the start pocket through the left shaft into the central hall.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>HUD text enlarged (~40px glyphs) with re-tuned positions and a shorter hint line that fits 1280px.</li>
+</ul>
+</article>
+<article class="release" id="v0-3-0">
+<header class="releasehead">
+<h2>0.3.0</h2>
+<time datetime="2026-08-16">2026-08-16</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v0.3.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v0.2.0...v0.3.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Fireflies and butterflies: classic wall huggers that move smoothly between cell centers with deterministic turn decisions (firefly keeps the wall left, butterfly right), kill the player on touch, and burst into nine diamonds when crushed by a fast-falling boulder.</li>
+<li>Procedural firefly/butterfly sprites in <code>tools/genassets.py</code>.</li>
+<li>Press Start 2P pixel font (SIL OFL) for the whole HUD; much more readable than the built-in font at the same size.</li>
+<li>Animated adventurer hero (Kenney Pixel Platformer, CC0): 13-frame strip with idle/run/dig cycles, switched by <code>movement.updatePlayer</code>.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Fine sand now splits into 3x3 blocks (10.7px) instead of 2x2 for a finer dig feel; seamless swap kept via <code>Repeat = (3, 3)</code> on the coarse block texture.</li>
+<li>Boulder scale jitter removed so adjacent rocks physically touch.</li>
+<li>Cave 2 redesign: tunnels into the central hall for clearer routing.</li>
+<li>Dig scanning is windowed around the player with cached static cell centers (per-frame ORX calls no longer scale with the whole cave).</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Creature steering uses a static occupancy map (walls + live sand) instead of physics queries.</li>
+</ul>
+</article>
+<article class="release" id="v0-2-0">
+<header class="releasehead">
+<h2>0.2.0</h2>
+<time datetime="2026-08-15">2026-08-15</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v0.2.0">GitHub release ↗</a> · <a href="https://github.com/gokr/rockrun/compare/v0.1.0...v0.2.0">Diff ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Two-tier sand subdivision: 32px sand blocks start coarse with a seamless 2x2-tiled texture and silently split into four 16px blocks near the player. Cuts physics body count by ~4x versus a fully fine cave while digging stays granular.</li>
+<li>Boulders in three sizes (BoulderSmall/Boulder/BoulderBig, marked o/O/Q in level data) with auto-sized physics spheres matching visuals.</li>
+<li>Procedural textures via <code>tools/genassets.py</code> (CC0): rocky boulders in three seeds, faceted teal diamond, organic 16px-friendly sand.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>Window now 1280x720 with proportionally larger HUD text and messages.</li>
+<li>Physics parts sized to match their graphics (boulder = auto sphere of object's size, player box 26px, gem solid 27px + 30px collection sensor).</li>
+<li>Player scale 0.5 with a 26px physics box; physics-design note retained: dynamic bodies stay slightly smaller than the 32px cell.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Sand refinement could leave a stale sub-block pointer after contact destruction; now unlinked centrally in <code>destroySmallSand</code>.</li>
+<li>Contact-kind matching is prefix-based so Sand32/Sand16/BoulderSmall/ BoulderBig classify correctly.</li>
+</ul>
+</article>
+<article class="release" id="v0-1-0">
+<header class="releasehead">
+<h2>0.1.0</h2>
+<time datetime="2026-08-15">2026-08-15</time>
+<p class="links"><a href="https://github.com/gokr/rockrun/releases/tag/v0.1.0">GitHub release ↗</a></p>
+</header>
+<h3>Added</h3>
+<ul>
+<li>Physics-first Boulderdash-like core on Norx/ORX: player, boulders, gems, dirt, walls and exit are all Box2D bodies. Digging removes solid dirt blocks, boulders roll and fall with sphere dynamics, gems tumble, and a fast downward-moving boulder crushes the player.</li>
+<li>Anti-gravity player controller with full analog support: left stick and d-pad on SDL gamepads, WASD/arrows on keyboard.</li>
+<li>Three validated caves (40×22 up to 48×26) produced by a deterministic level generator (<code>tools/genlevels.py</code>) with seeds, structural checks and guaranteed start/exit placement.</li>
+<li>Contact-event-driven game rules: dig-on-contact, gem collection through non-solid sensor parts, exit completion, crush detection, and rate-limited land/clink/push audio feedback.</li>
+<li>Smooth camera follow with bounds clamping and death shake.</li>
+<li>Lives system (3/run), per-cave timers, time bonus on completion, score persistence across caves, retry flow and game-over/game-clear states.</li>
+<li>Pause that freezes the physics simulation via a zero dt clock modifier.</li>
+<li>Background music (Kevin MacLeod's "8bit Dungeon Level", CC-BY 4.0), digging/land/clink/collect/push/win/lose sound effects (Kenney CC0).</li>
+<li>Grid-filling visuals: dirt/wall/boulder/gem/exit/player textures with subtle rotation, tint and scale jitter and loop-primed sparkle/glow FX.</li>
+<li>Dedicated screen-aligned HUD viewport (score, gems, time, lives, cave name), guaranteed drawn above the cave via creation order and Z separation.</li>
+<li><code>H</code>/LThumb screenshots via orxScreenshot.</li>
+<li>Scripted in-engine startup test (<code>--startup-test</code>) covering config integrity (bindings incl. joystick, objects, sounds, music, levels), a boulder gravity drop, scripted digging/collection run, camera bounds, and a teleported exit-completion into the second cave, including PNG capture for visual review.</li>
+<li>Debug build linked against liborxd, release task linked against liborx.</li>
+</ul>
+</article>
+</main>
+<footer>Rockrun by Göran Krampe · This page is generated from <a href="https://github.com/gokr/rockrun/blob/main/CHANGELOG.md">CHANGELOG.md</a> by <code>tools/genwebsite.py</code> · Music: <a href="https://incompetech.com">Kevin MacLeod</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)</footer>
+</body>
+</html>
